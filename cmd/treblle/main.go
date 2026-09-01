@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/treblle/cli/internal/cli"
+	"github.com/Treblle/cli/internal/cli"
 )
 
 // version is overridden at build time via -ldflags.

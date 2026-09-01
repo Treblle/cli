@@ -6,9 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/treblle/cli/internal/auth"
-	"github.com/treblle/cli/internal/config"
-	"github.com/treblle/cli/internal/output"
+	"github.com/Treblle/cli/internal/auth"
+	"github.com/Treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/output"
 )
 
 func newAuthCommand(app *App) *cobra.Command {

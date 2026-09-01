@@ -9,7 +9,7 @@ transport, rendering) is built so further commands are additive.
 ## Install
 
 ```bash
-go install github.com/treblle/cli/cmd/treblle@latest
+go install github.com/Treblle/cli/cmd/treblle@latest
 ```
 
 Or build from a checkout:

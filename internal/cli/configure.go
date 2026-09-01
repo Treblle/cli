@@ -10,8 +10,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/treblle/cli/internal/client"
-	"github.com/treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/client"
+	"github.com/Treblle/cli/internal/config"
 )
 
 func newConfigureCommand(app *App) *cobra.Command {

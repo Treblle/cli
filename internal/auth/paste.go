@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/config"
 )
 
 // PasteStrategy takes a personal access token the user creates in their Treblle

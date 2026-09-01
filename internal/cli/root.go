@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/treblle/cli/internal/client"
-	"github.com/treblle/cli/internal/config"
-	"github.com/treblle/cli/internal/output"
+	"github.com/Treblle/cli/internal/client"
+	"github.com/Treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/output"
 )
 
 // App carries the global flags and lazily resolves configuration, so a command

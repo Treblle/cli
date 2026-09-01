@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/treblle/cli/internal/client"
-	"github.com/treblle/cli/internal/output"
+	"github.com/Treblle/cli/internal/client"
+	"github.com/Treblle/cli/internal/output"
 )
 
 // sortFields maps the names accepted on the command line to the fields the API

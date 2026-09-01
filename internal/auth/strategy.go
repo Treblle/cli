@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/treblle/cli/internal/client"
-	"github.com/treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/client"
+	"github.com/Treblle/cli/internal/config"
 )
 
 // Strategy obtains credentials for a profile.

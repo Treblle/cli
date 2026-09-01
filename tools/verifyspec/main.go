@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/treblle/cli/internal/client"
+	"github.com/Treblle/cli/internal/client"
 )
 
 // normalise strips whichever version prefix a deployment uses so the comparison

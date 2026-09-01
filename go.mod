@@ -1,4 +1,4 @@
-module github.com/treblle/cli
+module github.com/Treblle/cli
 
 go 1.25.3
 

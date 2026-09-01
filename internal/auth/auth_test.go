@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/config"
 )
 
 func meBody(app string, expires string) string {
