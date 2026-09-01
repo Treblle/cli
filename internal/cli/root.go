@@ -1,0 +1,119 @@
+// Package cli wires the cobra commands together.
+package cli
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/treblle/cli/internal/client"
+	"github.com/treblle/cli/internal/config"
+	"github.com/treblle/cli/internal/output"
+)
+
+// App carries the global flags and lazily resolves configuration, so a command
+// that does not need credentials never fails for lack of them.
+type App struct {
+	profileFlag   string
+	workspaceFlag string
+	outputFlag    string
+
+	resolved *config.Resolved
+}
+
+// Config resolves the active profile once, layering the global flags over the
+// files and environment.
+func (a *App) Config() (*config.Resolved, error) {
+	if a.resolved != nil {
+		return a.resolved, nil
+	}
+	r, err := config.Load(a.profileFlag)
+	if err != nil {
+		return nil, err
+	}
+	if a.workspaceFlag != "" {
+		r.Workspace = a.workspaceFlag
+	}
+	if a.outputFlag != "" {
+		r.Output = a.outputFlag
+	}
+	a.resolved = r
+	return r, nil
+}
+
+// Client returns an authenticated client, or an error naming the command that
+// fixes a missing token.
+func (a *App) Client() (*client.Client, *config.Resolved, error) {
+	cfg, err := a.Config()
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.Token == "" {
+		return nil, nil, fmt.Errorf(
+			"no credentials for profile %q\nRun: treblle auth login", cfg.Name)
+	}
+	return client.New(cfg.BaseURL, cfg.Token), cfg, nil
+}
+
+// Workspace returns the active workspace id, or an error naming the fix.
+func (a *App) Workspace() (string, error) {
+	cfg, err := a.Config()
+	if err != nil {
+		return "", err
+	}
+	if cfg.Workspace == "" {
+		return "", fmt.Errorf(
+			"no workspace selected for profile %q\nRun: treblle configure", cfg.Name)
+	}
+	return cfg.Workspace, nil
+}
+
+// Format returns the resolved output format.
+func (a *App) Format() (output.Format, error) {
+	cfg, err := a.Config()
+	if err != nil {
+		return "", err
+	}
+	return output.ParseFormat(cfg.Output)
+}
+
+// NewRootCommand builds the command tree.
+func NewRootCommand(version string) *cobra.Command {
+	app := &App{}
+
+	root := &cobra.Command{
+		Use:     "treblle",
+		Short:   "Interact with the Treblle Platform API",
+		Version: version,
+		// Errors are printed once, by main, in a consistent format. Usage is
+		// suppressed so a runtime failure does not bury the message under a
+		// wall of flags.
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+
+	pf := root.PersistentFlags()
+	pf.StringVar(&app.profileFlag, "profile", "", "configuration profile to use (env: TREBLLE_PROFILE)")
+	pf.StringVar(&app.workspaceFlag, "workspace", "", "workspace id to operate on (env: TREBLLE_WORKSPACE)")
+	pf.StringVarP(&app.outputFlag, "output", "o", "", "output format: table, json")
+
+	root.AddCommand(
+		newAuthCommand(app),
+		newConfigureCommand(app),
+		newAPIsCommand(app),
+	)
+
+	return root
+}
+
+// Execute runs the CLI and returns the process exit code.
+func Execute(version string) int {
+	client.Version = version
+
+	if err := NewRootCommand(version).Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	return 0
+}
