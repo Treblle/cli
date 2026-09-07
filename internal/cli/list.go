@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -231,4 +233,35 @@ func measureText(m client.Measure) string {
 	default:
 		return output.Decimal(m.Value) + " " + m.Unit
 	}
+}
+
+// periodUnits are the units the API's time-period filter accepts.
+//
+// The filter discards a period it cannot parse and returns the query untouched
+// - a malformed unit, a missing comma or a non-numeric value all yield the full
+// unfiltered list rather than an error - so the value is checked here. It
+// mirrors TimePeriodFilter::ALLOWED_UNITS in the platform repository.
+var periodUnits = []string{"minute", "hour", "day", "week", "month"}
+
+// checkTimePeriod rejects a period the filter would silently discard. It is
+// shared by every command whose window is a free-form TimePeriodFilter; the
+// endpoints routes match a closed set instead and are checked separately.
+func checkTimePeriod(period string) error {
+	if period == "" {
+		return nil
+	}
+	bad := fmt.Errorf("invalid period %q\nUse unit,value - for example hour,24 or day,7 (units: %s)",
+		period, strings.Join(periodUnits, ", "))
+
+	parts := strings.Split(period, ",")
+	if len(parts) != 2 {
+		return bad
+	}
+	if !slices.Contains(periodUnits, strings.ToLower(strings.TrimSpace(parts[0]))) {
+		return bad
+	}
+	if _, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err != nil {
+		return bad
+	}
+	return nil
 }

@@ -9,10 +9,21 @@ const (
 	RouteMe            = "me"
 	RouteWorkspaces    = "workspaces"
 	RouteWorkspaceAPIs = "workspaces/{workspaceId}/apis"
+	RouteAPI           = "workspaces/{workspaceId}/apis/{apiId}"
 	RouteAPIRequests   = "workspaces/{workspaceId}/apis/{apiId}/requests"
 	RouteAPIRequest    = "workspaces/{workspaceId}/apis/{apiId}/requests/{requestId}"
 	RouteAPIEndpoints  = "workspaces/{workspaceId}/apis/{apiId}/endpoints"
 	RouteAPIEndpoint   = "workspaces/{workspaceId}/apis/{apiId}/endpoints/{endpointId}"
+
+	RouteAPISpecs      = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications"
+	RouteAPISpec       = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/{specificationId}"
+	RouteAPISpecUpload = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/upload/user"
+
+	// Governance comes in two reports: design-time scores the uploaded
+	// specification, run-time scores observed traffic. They are separate
+	// endpoints rather than one with a mode, so the CLI keeps them separate too.
+	RouteAPIDesignTimeGovernance = "workspaces/{workspaceId}/apis/{apiId}/design-time-governance"
+	RouteAPIRunTimeGovernance    = "workspaces/{workspaceId}/apis/{apiId}/run-time-governance"
 )
 
 // Routes is the full set, in the form used by the spec check.
@@ -20,10 +31,16 @@ var Routes = []string{
 	RouteMe,
 	RouteWorkspaces,
 	RouteWorkspaceAPIs,
+	RouteAPI,
 	RouteAPIRequests,
 	RouteAPIRequest,
 	RouteAPIEndpoints,
 	RouteAPIEndpoint,
+	RouteAPISpecs,
+	RouteAPISpec,
+	RouteAPISpecUpload,
+	RouteAPIDesignTimeGovernance,
+	RouteAPIRunTimeGovernance,
 }
 
 // PathWorkspaceAPIs builds the APIs path for a workspace.
@@ -49,4 +66,37 @@ func PathAPIEndpoints(workspaceID, apiID string) string {
 // PathAPIEndpoint builds the path for a single endpoint.
 func PathAPIEndpoint(workspaceID, apiID, endpointID string) string {
 	return PathAPIEndpoints(workspaceID, apiID) + "/" + endpointID
+}
+
+// PathAPI builds the path for a single API.
+func PathAPI(workspaceID, apiID string) string {
+	return "workspaces/" + workspaceID + "/apis/" + apiID
+}
+
+// PathAPISpecs builds the specifications path for an API.
+func PathAPISpecs(workspaceID, apiID string) string {
+	return PathAPI(workspaceID, apiID) + "/documentation/specifications"
+}
+
+// PathAPISpec builds the path for a single specification.
+func PathAPISpec(workspaceID, apiID, specID string) string {
+	return PathAPISpecs(workspaceID, apiID) + "/" + specID
+}
+
+// PathAPIRunTimeGovernance builds the run-time governance path for an API.
+func PathAPIRunTimeGovernance(workspaceID, apiID string) string {
+	return PathAPI(workspaceID, apiID) + "/run-time-governance"
+}
+
+// PathAPISpecUpload builds the specification upload path for an API.
+func PathAPISpecUpload(workspaceID, apiID string) string {
+	return PathAPISpecs(workspaceID, apiID) + "/upload/user"
+}
+
+// PathAPIDesignTimeGovernance builds the design-time governance path for an API.
+//
+// Design-time governance scores the uploaded specification; run-time governance
+// is a separate report scored from observed traffic.
+func PathAPIDesignTimeGovernance(workspaceID, apiID string) string {
+	return PathAPI(workspaceID, apiID) + "/design-time-governance"
 }

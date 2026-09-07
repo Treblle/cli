@@ -167,3 +167,11 @@ func TestRateLimitMessage(t *testing.T) {
 		t.Errorf("429 message: %s", e.Error())
 	}
 }
+
+// The client timeout spans sending the body, so an upload at the API's 15MB
+// ceiling would trip the read deadline mid-transfer. Uploads get their own.
+func TestUploadTimeoutIsLongerThanARead(t *testing.T) {
+	if uploadTimeout <= requestTimeout {
+		t.Errorf("uploadTimeout (%s) must exceed requestTimeout (%s)", uploadTimeout, requestTimeout)
+	}
+}

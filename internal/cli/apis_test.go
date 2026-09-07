@@ -263,3 +263,33 @@ func TestAPIsListAllStillEmitsMeta(t *testing.T) {
 			payload.Meta.Pagination.Total, len(payload.Data))
 	}
 }
+
+// A single API carries api_key just as the list does, and a detail view is as
+// likely to be on a shared screen or in a pasted log.
+func TestAPIsGetOmitsAPIKey(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		fmt.Fprint(w, `{"message":"ok","data":{"id":"api-1","type":"Api","attributes":{
+		  "name":"Billing API","sdk":"Laravel","type":"REST","api_url":"https://api.example.com",
+		  "api_key":"SUPERSECRETAPIKEY","total_requests":1200000,"issues":3,
+		  "governance":{"grade":"A"},"latest_request_at":null,"is_private":false}}}`)
+	}))
+	defer srv.Close()
+
+	stdout, stderr, err := runCLI(t, srv.URL, "apis", "get", "api-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/workspaces/ws-1/apis/api-1" {
+		t.Errorf("path = %q, want the single-API route", gotPath)
+	}
+	if strings.Contains(stdout, "SUPERSECRETAPIKEY") || strings.Contains(stderr, "SUPERSECRETAPIKEY") {
+		t.Fatalf("api_key leaked into the detail view:\n%s\n%s", stdout, stderr)
+	}
+	for _, want := range []string{"Billing API", "https://api.example.com", "1.2M", "never"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("detail view missing %q:\n%s", want, stdout)
+		}
+	}
+}

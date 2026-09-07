@@ -107,15 +107,7 @@ func newEndpointsListCommand(app *App) *cobra.Command {
 				return err
 			}
 
-			c, _, err := app.Client()
-			if err != nil {
-				return err
-			}
-			workspace, err := app.Workspace()
-			if err != nil {
-				return err
-			}
-			format, err := app.Format()
+			c, workspace, format, err := app.resolve()
 			if err != nil {
 				return err
 			}
@@ -213,15 +205,7 @@ func newEndpointsGetCommand(app *App) *cobra.Command {
 				return err
 			}
 
-			c, _, err := app.Client()
-			if err != nil {
-				return err
-			}
-			workspace, err := app.Workspace()
-			if err != nil {
-				return err
-			}
-			format, err := app.Format()
+			c, workspace, format, err := app.resolve()
 			if err != nil {
 				return err
 			}

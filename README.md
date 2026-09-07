@@ -3,9 +3,10 @@
 A CLI for the [Treblle Platform](https://treblle.com) API.
 
 This is a first version, deliberately small: it authenticates, remembers a
-workspace, and reads the APIs in it along with their endpoints and the requests
-they logged. The layering underneath (profiles, transport, rendering) is built
-so further commands are additive.
+workspace, reads the APIs in it along with their endpoints and the requests they
+logged, and uploads and scores their OpenAPI specifications. The layering
+underneath (profiles, transport, rendering) is built so further commands are
+additive.
 
 ## Install
 
@@ -28,6 +29,7 @@ treblle configure      # choose a workspace
 treblle apis list
 treblle requests list --api api_xxx
 treblle endpoints list --api api_xxx
+treblle governance design-time --api api_xxx
 ```
 
 ### Creating a token
@@ -52,10 +54,16 @@ Choosing **Never** for the expiry means you never have to repeat this.
 | `treblle auth status` | Show the active profile, user, app scope and token expiry |
 | `treblle configure` | Authenticate if needed, then choose and save a workspace |
 | `treblle apis list` | List the APIs in the active workspace |
+| `treblle apis get <id>` | Show one API |
 | `treblle requests list --api <id>` | List the requests logged for an API |
 | `treblle requests get <id> --api <id>` | Show one logged request |
 | `treblle endpoints list --api <id>` | List the endpoints discovered for an API |
 | `treblle endpoints get <id> --api <id>` | Show one endpoint |
+| `treblle specs list --api <id>` | List the specifications uploaded to an API |
+| `treblle specs get <id> --api <id>` | Show one specification |
+| `treblle specs upload <file> --api <id>` | Upload an OpenAPI specification |
+| `treblle governance design-time --api <id>` | Score the uploaded specification |
+| `treblle governance run-time --api <id>` | Score the observed traffic |
 
 ### `apis list`
 
@@ -182,6 +190,92 @@ treblle endpoints get ep_xxx --api api_xxx -o json | jq '.data.attributes.reques
 The detail view shows a summary with period-over-period changes. The request and
 response schemas and the traffic sparkline (`graph_data`) run to kilobytes each
 and are left to `-o json`.
+
+### `apis get`
+
+```bash
+treblle apis get api_xxx
+treblle apis get api_xxx -o json | jq '.data.attributes.api_key'
+```
+
+As with the list, `api_key` is not printed — a detail view is as likely to end
+up on a shared screen or in a pasted log. It stays reachable through `-o json`.
+
+### `specs list` / `specs get`
+
+```bash
+treblle specs list --api api_xxx
+treblle specs list --api api_xxx --sort -score
+treblle specs get spec_xxx --api api_xxx
+```
+
+Newest first. Sorts: `file`, `version`, `created`, `source`, `score`,
+`uploader`. A specification still being generated is not listed until it
+completes, and a generated one has no uploader.
+
+### `specs upload`
+
+```bash
+treblle specs upload openapi.yaml --api api_xxx
+treblle specs upload openapi.json --api api_xxx --yes      # no prompt, for CI
+```
+
+Accepts `.json`, `.yaml` and `.yml` up to 15 MB. The upload **adds a version**
+rather than replacing anything — the API rejects a version it already holds. The
+version comes from `info.version` in the document and must read as `1.0.0` or
+`v1`.
+
+This is the one command that writes, so it confirms first. Without a terminal it
+refuses rather than proceeding, the same way `configure` refuses to guess a
+workspace: pass `--yes` in a pipeline to be explicit about it.
+
+Only the extension and the file size are checked locally, purely to avoid
+sending 15 MB the API will reject. Everything about the document — the OpenAPI
+version, `info.title`, the `info.version` format — is left to the API, whose
+rejections already carry a usable message and detail.
+
+Uploading queues a governance run, so the new score is not readable immediately.
+
+### `governance design-time` / `governance run-time`
+
+Governance is two reports, not one: **design-time** scores the uploaded
+specification, **run-time** scores the traffic Treblle has observed. The API
+keeps them as separate endpoints, so the CLI keeps them as sibling subcommands.
+
+```bash
+treblle governance design-time --api api_xxx
+treblle governance design-time --api api_xxx --tests
+treblle governance design-time --api api_xxx --spec-version 1.2.0
+
+treblle governance run-time --api api_xxx
+treblle governance run-time --api api_xxx --period day,30 --tests
+```
+
+Both print the overall grade, then a per-category breakdown with a count of
+tests that did not pass. `--tests` lists those findings in full, with the reason
+and remediation the report attaches to each.
+
+```
+Grade:         C
+Score:         72.5%
+Spec version:  2
+Uploaded:      2d ago
+
+┌───────────────┬───────┬───────┬───────┬─────────┐
+│CATEGORY       │GRADE  │SCORE  │TESTS  │FAILING  │
+├───────────────┼───────┼───────┼───────┼─────────┤
+│Security       │D      │50%    │2      │1        │
+│Documentation  │A      │95%    │2      │1        │
+└───────────────┴───────┴───────┴───────┴─────────┘
+```
+
+An API that has never been scored is not an error: both endpoints answer with a
+zero score and an `F`. The CLI says so rather than reporting that as a real
+failing grade.
+
+`run-time --period` takes any `unit,value` and defaults to `day,7`. Note this is
+the free-form filter, unlike `endpoints --period`, which the API matches against
+a fixed set.
 
 ## Configuration
 

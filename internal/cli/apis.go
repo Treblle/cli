@@ -34,6 +34,7 @@ func newAPIsCommand(app *App) *cobra.Command {
 		Aliases: []string{"api"},
 	}
 	cmd.AddCommand(newAPIsListCommand(app))
+	cmd.AddCommand(newAPIsGetCommand(app))
 	return cmd
 }
 
@@ -57,15 +58,7 @@ func newAPIsListCommand(app *App) *cobra.Command {
 			"which includes fields the table omits.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, _, err := app.Client()
-			if err != nil {
-				return err
-			}
-			workspace, err := app.Workspace()
-			if err != nil {
-				return err
-			}
-			format, err := app.Format()
+			c, workspace, format, err := app.resolve()
 			if err != nil {
 				return err
 			}
@@ -138,4 +131,52 @@ func renderAPITable(cmd *cobra.Command, items []client.Resource[json.RawMessage]
 	}
 
 	return output.Table(cmd.OutOrStdout(), headers, rows)
+}
+
+func newAPIsGetCommand(app *App) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "get <api-id>",
+		Short:   "Show one API",
+		Aliases: []string{"show"},
+		Long: "Show one API.\n\n" +
+			"The detail view shows a summary; --output json returns the full response,\n" +
+			"which includes fields the summary omits.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, workspace, format, err := app.resolve()
+			if err != nil {
+				return err
+			}
+			return runGet(cmd, c, format, getSpec{
+				path:   client.PathAPI(workspace, args[0]),
+				render: renderAPIDetail,
+			})
+		},
+	}
+	return cmd
+}
+
+// renderAPIDetail lists one API's fields.
+//
+// api_key is omitted for the same reason it is kept out of the table: it is a
+// live credential, and a detail view is just as likely to be on a shared screen
+// or in a pasted terminal log. It stays reachable through --output json.
+func renderAPIDetail(res client.Resource[json.RawMessage]) ([]output.Field, error) {
+	var a client.API
+	if err := json.Unmarshal(res.Attributes, &a); err != nil {
+		return nil, fmt.Errorf("decoding API %s: %w", res.ID, err)
+	}
+
+	return []output.Field{
+		{Label: "ID", Value: output.Dash(res.ID)},
+		{Label: "Name", Value: output.Dash(a.Name)},
+		{Label: "URL", Value: output.Dash(a.URL)},
+		{Label: "SDK", Value: output.Dash(a.SDK)},
+		{Label: "Type", Value: output.Dash(a.Type)},
+		{Label: "Requests", Value: output.Count(a.TotalRequests)},
+		{Label: "Grade", Value: output.Dash(a.Governance.Grade)},
+		{Label: "Issues", Value: strconv.Itoa(a.Issues)},
+		{Label: "Private", Value: output.Bool(a.IsPrivate)},
+		{Label: "Last request", Value: output.Since(a.LatestRequestAt)},
+	}, nil
 }

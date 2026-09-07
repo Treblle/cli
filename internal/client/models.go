@@ -1,5 +1,7 @@
 package client
 
+import "encoding/json"
+
 // Typed views over the "attributes" object of the resources this CLI renders.
 //
 // These deliberately cover only the fields the CLI uses. Responses carry far
@@ -41,6 +43,7 @@ type API struct {
 	Name          string     `json:"name"`
 	SDK           string     `json:"sdk"`
 	Type          string     `json:"type"`
+	URL           string     `json:"api_url"`
 	TotalRequests int        `json:"total_requests"`
 	Issues        int        `json:"issues"`
 	Score         int        `json:"score"`
@@ -126,4 +129,74 @@ type Endpoint struct {
 	// NOTE: this response also carries graph_data (a per-endpoint sparkline
 	// series) and request_schema/response_schema. They are many kilobytes each
 	// and are left to --output json rather than modelled for a table.
+}
+
+// Uploader is who uploaded a specification. It is null for a spec the platform
+// generated itself.
+type Uploader struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// GovernanceScore is a grade with the percentage behind it. Named apart from
+// the plain string grades on API and DesignTimeGovernance, which it is not.
+type GovernanceScore struct {
+	Grade string  `json:"grade"`
+	Score float64 `json:"score"`
+}
+
+// Specification is an uploaded OpenAPI document, from the specification upload.
+type Specification struct {
+	FileName string `json:"file_name"`
+	// Version is the bare info.version with any leading "v" stripped by the
+	// server, so an uploaded "v2" comes back as "2".
+	Version         string          `json:"version"`
+	Source          string          `json:"source"`
+	CreatedAt       *string         `json:"created_at"`
+	UploadedBy      *Uploader       `json:"uploaded_by"`
+	GovernanceScore GovernanceScore `json:"governance_score"`
+}
+
+// GovernanceTest is one rule the specification was checked against.
+//
+// Locations, Reason and Remediation are only present on a failing or warning
+// test. Locations is left raw because its shape is not part of the contract the
+// CLI renders; LocationsCount is what the summary needs.
+type GovernanceTest struct {
+	Title          string          `json:"title"`
+	Description    string          `json:"description"`
+	Status         string          `json:"status"`
+	Locations      json.RawMessage `json:"locations"`
+	LocationsCount int             `json:"locations_count"`
+	Reason         string          `json:"reason"`
+	Remediation    string          `json:"remediation"`
+}
+
+// GovernanceCategory groups the tests under one heading.
+type GovernanceCategory struct {
+	Title string           `json:"title"`
+	Score float64          `json:"score"`
+	Grade string           `json:"grade"`
+	Tests []GovernanceTest `json:"tests"`
+}
+
+// GovernanceReport is a governance report. Both kinds share this shape and
+// differ only in the field naming what was scored.
+//
+// Named for the report rather than reusing Governance, which is already the
+// nested grade block on an API.
+//
+// An unscored API is not an error: both endpoints answer 200 with a zero score,
+// an "F" grade and no categories. Categories is therefore what distinguishes
+// "never scored" from a genuine F.
+type GovernanceReport struct {
+	Score float64 `json:"overall_governance_score"`
+	Grade string  `json:"overall_governance_grade"`
+	// SpecVersion and SpecUploadedAt are design-time only.
+	SpecVersion    *string `json:"spec_version"`
+	SpecUploadedAt *string `json:"spec_uploaded_at"`
+	// LastCheckedAt is run-time only.
+	LastCheckedAt *string              `json:"last_check_done_at"`
+	Categories    []GovernanceCategory `json:"categories"`
 }

@@ -78,6 +78,25 @@ func (a *App) Format() (output.Format, error) {
 	return output.ParseFormat(cfg.Output)
 }
 
+// resolve gathers the three things every API-backed command needs, in the order
+// whose error is most useful first: no credentials, then no workspace, then an
+// unusable --output.
+func (a *App) resolve() (*client.Client, string, output.Format, error) {
+	c, _, err := a.Client()
+	if err != nil {
+		return nil, "", "", err
+	}
+	workspace, err := a.Workspace()
+	if err != nil {
+		return nil, "", "", err
+	}
+	format, err := a.Format()
+	if err != nil {
+		return nil, "", "", err
+	}
+	return c, workspace, format, nil
+}
+
 // NewRootCommand builds the command tree.
 func NewRootCommand(version string) *cobra.Command {
 	app := &App{}
@@ -104,6 +123,8 @@ func NewRootCommand(version string) *cobra.Command {
 		newAPIsCommand(app),
 		newRequestsCommand(app),
 		newEndpointsCommand(app),
+		newSpecsCommand(app),
+		newGovernanceCommand(app),
 	)
 
 	return root

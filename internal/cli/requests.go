@@ -55,35 +55,6 @@ func normaliseMethods(in string) (string, error) {
 	return strings.Join(out, ","), nil
 }
 
-// periodUnits are the units the requests endpoint's time filter accepts.
-//
-// The filter discards a period it cannot parse and returns the query untouched
-// - a malformed unit, a missing comma or a non-numeric value all yield the full
-// unfiltered list rather than an error - so the value is checked here. It
-// mirrors TimePeriodFilter::ALLOWED_UNITS in the platform repository.
-var periodUnits = []string{"minute", "hour", "day", "week", "month"}
-
-// checkRequestPeriod rejects a period the filter would silently discard.
-func checkRequestPeriod(period string) error {
-	if period == "" {
-		return nil
-	}
-	bad := fmt.Errorf("invalid period %q\nUse unit,value - for example hour,24 or day,7 (units: %s)",
-		period, strings.Join(periodUnits, ", "))
-
-	parts := strings.Split(period, ",")
-	if len(parts) != 2 {
-		return bad
-	}
-	if !slices.Contains(periodUnits, strings.ToLower(strings.TrimSpace(parts[0]))) {
-		return bad
-	}
-	if _, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err != nil {
-		return bad
-	}
-	return nil
-}
-
 // searchMinLength mirrors the endpoint's minimum search term length.
 //
 // A shorter term is discarded server-side rather than rejected, so the response
@@ -133,20 +104,12 @@ func newRequestsListCommand(app *App) *cobra.Command {
 					"Run: treblle apis list")
 			}
 
-			c, _, err := app.Client()
-			if err != nil {
-				return err
-			}
-			workspace, err := app.Workspace()
-			if err != nil {
-				return err
-			}
-			format, err := app.Format()
+			c, workspace, format, err := app.resolve()
 			if err != nil {
 				return err
 			}
 
-			if err := checkRequestPeriod(period); err != nil {
+			if err := checkTimePeriod(period); err != nil {
 				return err
 			}
 
@@ -276,15 +239,7 @@ func newRequestsGetCommand(app *App) *cobra.Command {
 					"Run: treblle apis list")
 			}
 
-			c, _, err := app.Client()
-			if err != nil {
-				return err
-			}
-			workspace, err := app.Workspace()
-			if err != nil {
-				return err
-			}
-			format, err := app.Format()
+			c, workspace, format, err := app.resolve()
 			if err != nil {
 				return err
 			}
