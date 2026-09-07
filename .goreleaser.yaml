@@ -4,7 +4,9 @@ project_name: treblle
 
 before:
   hooks:
-    - go mod tidy
+    # `go mod download` rather than `go mod tidy`: tidy can rewrite go.mod or
+    # go.sum, and goreleaser refuses to release from a dirty working tree.
+    - go mod download
     - go run ./tools/verifyspec
 
 builds:

@@ -1,0 +1,41 @@
+name: Release
+
+# Publishing is driven entirely by the tag: pushing v1.2.3 builds the binaries,
+# attaches them to a GitHub Release, and makes `go install ...@v1.2.3` work.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # required to create the release and upload archives
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # goreleaser builds the changelog from commit history, which is
+          # empty under the default shallow clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      # A tag is permanent once the module proxy has served it, so the suite
+      # runs again here rather than trusting that CI passed on the commit.
+      - name: Test
+        run: go test -race ./...
+
+      - name: Verify routes against the OpenAPI spec
+        run: go run ./tools/verifyspec
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
