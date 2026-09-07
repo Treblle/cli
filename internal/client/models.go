@@ -52,3 +52,78 @@ type API struct {
 	// intentionally not modelled here so a rendered table cannot leak every key
 	// in the workspace onto a shared screen.
 }
+
+// Request is a logged HTTP request, from GET /workspaces/{id}/requests and
+// GET /workspaces/{id}/apis/{id}/requests.
+type Request struct {
+	Path     string `json:"path"`
+	HTTPCode int    `json:"http_code"`
+	Method   string `json:"method"`
+	Device   string `json:"device"`
+	Source   string `json:"source"`
+	HasAuth  bool   `json:"has_auth"`
+	// ThreatLevel and Location are null on a request the platform could not
+	// classify or geolocate.
+	ThreatLevel *string `json:"threat_level"`
+	Location    *string `json:"location"`
+	// LoadTime and ResponseSize are objects rather than preformatted strings:
+	// the API rounds the figure and names its unit, leaving the display to the
+	// caller (Format::loadTime / Format::responseSize in the platform).
+	LoadTime     Measure `json:"formatted_load_time"`
+	ResponseSize Measure `json:"formatted_response_size"`
+	// CreatedAt is modelled as a pointer so output.Since can render a missing
+	// timestamp rather than a zero date.
+	CreatedAt *string `json:"created_at"`
+	// NOTE: this response also contains ip_address and external_user_id. They
+	// are intentionally not rendered into the table: a request list is the one
+	// place the CLI could print end-user PII onto a shared screen. Both stay
+	// available through --output json.
+	IPAddress      *string `json:"ip_address"`
+	ExternalUserID *string `json:"external_user_id"`
+
+	// The remaining fields are rendered only by the single-request view, where
+	// the user asked for this one record by id.
+	EndpointPath  string  `json:"endpoint_path"`
+	RequestURL    string  `json:"request_url"`
+	AppName       string  `json:"app_name"`
+	ExternalTagID *string `json:"external_tag_id"`
+	// NOTE: the single-request response also carries request/response headers
+	// and bodies (request_data, request, response, server, queries,
+	// security_data, log_file). They routinely contain Authorization headers
+	// and cookies, so they are intentionally not modelled here; --output json
+	// remains the way to read them.
+}
+
+// Measure is a numeric display value with the unit it is expressed in. Load
+// times, response sizes and average load times all arrive in this shape.
+//
+// IsGood is the API's own verdict on the figure (a load time under 150ms, a
+// response under 500KB) and is carried here rather than re-derived.
+type Measure struct {
+	Value  float64 `json:"value"`
+	Unit   string  `json:"unit"`
+	IsGood bool    `json:"is_good"`
+}
+
+// Endpoint is an API endpoint, from GET /workspaces/{id}/apis/{id}/endpoints.
+type Endpoint struct {
+	Path   string `json:"path"`
+	Method string `json:"method"`
+	// APIName is present only on the single-endpoint response, which loads the
+	// relation; the list omits it.
+	APIName     string `json:"api_name"`
+	Description string `json:"description"`
+	Alias       string `json:"alias"`
+	// NumberOfRequests counts the selected metrics window, not all time.
+	NumberOfRequests       float64 `json:"number_of_requests"`
+	NumberOfRequestsChange float64 `json:"number_of_requests_percentage"`
+	AverageLoadTime        Measure `json:"formatted_average_load_time"`
+	AverageLoadTimeChange  float64 `json:"average_load_time_percentage"`
+	IsMuted                bool    `json:"is_muted"`
+	IncludeInDocs          bool    `json:"include_in_docs"`
+	IsZombie               bool    `json:"is_zombie"`
+	UpdatedAt              *string `json:"updated_at"`
+	// NOTE: this response also carries graph_data (a per-endpoint sparkline
+	// series) and request_schema/response_schema. They are many kilobytes each
+	// and are left to --output json rather than modelled for a table.
+}

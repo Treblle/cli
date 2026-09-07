@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -14,10 +13,10 @@ import (
 	"github.com/Treblle/cli/internal/output"
 )
 
-// sortFields maps the names accepted on the command line to the fields the API
-// allows. Sorting on anything else is rejected by the server, so unknown values
-// are caught here where the error can list the valid ones.
-var sortFields = map[string]string{
+// apiSortFields maps the names accepted on the command line to the fields the
+// APIs endpoint allows. Sorting on anything else is rejected by the server, so
+// unknown values are caught here where the error can list the valid ones.
+var apiSortFields = map[string]string{
 	"name":         "name",
 	"score":        "api_score",
 	"issues":       "num_problems",
@@ -58,10 +57,7 @@ func newAPIsListCommand(app *App) *cobra.Command {
 			"which includes fields the table omits.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			errOut := cmd.ErrOrStderr()
-
-			c, cfg, err := app.Client()
+			c, _, err := app.Client()
 			if err != nil {
 				return err
 			}
@@ -75,92 +71,31 @@ func newAPIsListCommand(app *App) *cobra.Command {
 			}
 
 			q := url.Values{}
-			for key, val := range map[string]string{
+			setFilters(q, map[string]string{
 				"filter[search]":      search,
 				"filter[sdk]":         sdk,
 				"filter[type]":        apiType,
 				"filter[category]":    category,
 				"filter[environment]": environment,
-			} {
-				if val != "" {
-					q.Set(key, val)
-				}
-			}
+			})
 
 			if sortBy != "" {
-				mapped, err := mapSort(sortBy)
+				mapped, err := mapSort(sortBy, apiSortFields)
 				if err != nil {
 					return err
 				}
 				q.Set("sort", mapped)
 			}
 
-			if limit > 0 {
-				// The API clamps limit to 100 without saying so. Returning 100
-				// rows for --limit 500 would look like the whole result set.
-				if limit > client.MaxPerPage && !all {
-					fmt.Fprintf(errOut,
-						"Note: the API caps a page at %d results, so --limit %d returns %d.\nUse --all to fetch every API.\n\n",
-						client.MaxPerPage, limit, client.MaxPerPage)
-				}
-				q.Set("limit", strconv.Itoa(limit))
-			}
-
-			path := client.PathWorkspaceAPIs(workspace)
-
-			// Attributes stay raw so --output json reproduces the response
-			// exactly, including fields the table deliberately omits.
-			var items []client.Resource[json.RawMessage]
-			var page *client.List[json.RawMessage]
-
-			if all {
-				items, err = client.GetAllPages[json.RawMessage](ctx, c, path, q)
-				if err != nil {
-					return err
-				}
-			} else {
-				page, err = client.GetList[json.RawMessage](ctx, c, path, q)
-				if err != nil {
-					return err
-				}
-				items = page.Data
-			}
-
-			if format == output.FormatJSON {
-				payload := map[string]any{"data": items}
-				if page != nil {
-					payload["meta"] = page.Meta
-					payload["links"] = page.Links
-				} else {
-					// --all merges every page, so the server's per-page meta no
-					// longer describes the result. Synthesize one covering the
-					// whole set rather than omitting it, so a `jq .meta...`
-					// pipeline behaves the same with and without --all.
-					payload["meta"] = aggregateMeta(len(items))
-				}
-				return output.JSON(cmd.OutOrStdout(), payload)
-			}
-
-			if len(items) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "No APIs found in workspace %s.\n", workspace)
-				return nil
-			}
-
-			if err := renderAPITable(cmd, items); err != nil {
-				return err
-			}
-
-			// When a page was truncated, say so rather than letting the user
-			// assume they have seen everything.
-			if page != nil {
-				p := page.Meta.Pagination
-				if p.TotalPages > 1 {
-					fmt.Fprintf(errOut, "\nShowing page %d of %d (%d APIs total). Use --all to fetch every API.\n",
-						p.CurrentPage, p.TotalPages, p.Total)
-				}
-			}
-			_ = cfg
-			return nil
+			return runList(cmd, c, format, listSpec{
+				path:         client.PathWorkspaceAPIs(workspace),
+				query:        q,
+				limit:        limit,
+				all:          all,
+				emptyMessage: fmt.Sprintf("No APIs found in workspace %s.", workspace),
+				noun:         "APIs",
+				render:       renderAPITable,
+			})
 		},
 	}
 
@@ -170,37 +105,11 @@ func newAPIsListCommand(app *App) *cobra.Command {
 	f.StringVar(&apiType, "type", "", "filter by API type")
 	f.StringVar(&category, "category", "", "filter by category id")
 	f.StringVar(&environment, "environment", "", "filter by environment id")
-	f.StringVar(&sortBy, "sort", "", "sort by "+strings.Join(sortNames(), ", ")+" (prefix with - for descending)")
+	f.StringVar(&sortBy, "sort", "", "sort by "+strings.Join(sortNames(apiSortFields), ", ")+" (prefix with - for descending)")
 	f.IntVar(&limit, "limit", 0, "results per page (maximum 100)")
 	f.BoolVar(&all, "all", false, "fetch every page instead of the first")
 
 	return cmd
-}
-
-// mapSort translates a friendly sort name into the API's field name,
-// preserving a leading "-" for descending order.
-func mapSort(in string) (string, error) {
-	desc := strings.HasPrefix(in, "-")
-	key := strings.TrimPrefix(in, "-")
-
-	field, ok := sortFields[strings.ToLower(key)]
-	if !ok {
-		return "", fmt.Errorf("unknown sort %q\nValid sorts: %s (prefix with - for descending)",
-			in, strings.Join(sortNames(), ", "))
-	}
-	if desc {
-		return "-" + field, nil
-	}
-	return field, nil
-}
-
-func sortNames() []string {
-	names := make([]string, 0, len(sortFields))
-	for k := range sortFields {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // renderAPITable prints the summary table.
@@ -229,18 +138,4 @@ func renderAPITable(cmd *cobra.Command, items []client.Resource[json.RawMessage]
 	}
 
 	return output.Table(cmd.OutOrStdout(), headers, rows)
-}
-
-// aggregateMeta describes a fully-paged result as a single page, which is what
-// --all effectively returns.
-func aggregateMeta(count int) map[string]any {
-	return map[string]any{
-		"pagination": map[string]any{
-			"total":        count,
-			"count":        count,
-			"per_page":     count,
-			"current_page": 1,
-			"total_pages":  1,
-		},
-	}
 }

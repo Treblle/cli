@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,4 +124,69 @@ func Dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+var labelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+
+// Field is one label/value pair in a detail view.
+type Field struct {
+	Label string
+	Value string
+}
+
+// Fields renders a single record as aligned label/value lines.
+//
+// A detail view is a borderless two-column layout rather than a Table: one
+// record in a bordered table reads as a table with a missing body, and values
+// here (a URL, a description) are long enough that a bordered cell would wrap
+// badly.
+func Fields(w io.Writer, fields []Field) error {
+	width := 0
+	for _, f := range fields {
+		if n := lipgloss.Width(f.Label); n > width {
+			width = n
+		}
+	}
+
+	var b strings.Builder
+	for _, f := range fields {
+		label := labelStyle.Render(f.Label + ":")
+		// Pad after styling so the escape sequences do not count towards the
+		// column width.
+		pad := width - lipgloss.Width(f.Label)
+		b.WriteString(label)
+		b.WriteString(strings.Repeat(" ", pad+2))
+		b.WriteString(f.Value)
+		b.WriteString("\n")
+	}
+
+	_, err := fmt.Fprint(w, b.String())
+	return err
+}
+
+// Bool renders a boolean as yes/no, which reads better in a detail view than
+// Go's true/false.
+func Bool(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// Number renders a float that is conceptually a count, dropping the decimal
+// when it is whole. The API returns request counts as floats.
+func Number(f float64) string {
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return Count(int(f))
+	}
+	return trimZero(f)
+}
+
+// Decimal renders a float to at most two places, dropping trailing zeros. It is
+// for measured values, where Count's K/M abbreviation would be wrong: 1840
+// milliseconds is not "1.8K" of anything.
+func Decimal(f float64) string {
+	s := strconv.FormatFloat(f, 'f', 2, 64)
+	s = strings.TrimRight(s, "0")
+	return strings.TrimSuffix(s, ".")
 }

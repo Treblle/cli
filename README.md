@@ -3,8 +3,9 @@
 A CLI for the [Treblle Platform](https://treblle.com) API.
 
 This is a first version, deliberately small: it authenticates, remembers a
-workspace, and lists the APIs in it. The layering underneath (profiles,
-transport, rendering) is built so further commands are additive.
+workspace, and reads the APIs in it along with their endpoints and the requests
+they logged. The layering underneath (profiles, transport, rendering) is built
+so further commands are additive.
 
 ## Install
 
@@ -25,6 +26,8 @@ make install    # -> $GOPATH/bin/treblle
 treblle auth login     # paste a personal access token
 treblle configure      # choose a workspace
 treblle apis list
+treblle requests list --api api_xxx
+treblle endpoints list --api api_xxx
 ```
 
 ### Creating a token
@@ -49,6 +52,10 @@ Choosing **Never** for the expiry means you never have to repeat this.
 | `treblle auth status` | Show the active profile, user, app scope and token expiry |
 | `treblle configure` | Authenticate if needed, then choose and save a workspace |
 | `treblle apis list` | List the APIs in the active workspace |
+| `treblle requests list --api <id>` | List the requests logged for an API |
+| `treblle requests get <id> --api <id>` | Show one logged request |
+| `treblle endpoints list --api <id>` | List the endpoints discovered for an API |
+| `treblle endpoints get <id> --api <id>` | Show one endpoint |
 
 ### `apis list`
 
@@ -68,6 +75,113 @@ rendered into the table.
 
 The API caps a page at 100 results, so use `--all` rather than a large `--limit`
 to fetch everything.
+
+### `requests list`
+
+Requests are scoped per API, so `--api` is required — get an id from
+`treblle apis list`.
+
+```bash
+treblle requests list --api api_xxx
+treblle requests list --api api_xxx --method POST --status 500,4xx
+treblle requests list --api api_xxx --period hour,24 --sort -latency
+treblle requests list --api api_xxx --all -o json | jq '.data[].attributes.path'
+```
+
+| Flag | Filter |
+|---|---|
+| `--search` | request path, at least 3 characters |
+| `--status` | status code — comma-separated, and `4xx`-style classes are accepted |
+| `--method` | HTTP method, comma-separated |
+| `--endpoint` | endpoint id, comma-separated |
+| `--period` | time period, as `unit,value` — `minute`, `hour`, `day`, `week` or `month` (for example `hour,24`) |
+| `--user` | external user id |
+
+Sorts: `created`, `path`, `method`, `endpoint`, `latency`, `threat`, `device`,
+`location`. Prefix with `-` for descending. These differ from `apis list`'s
+sorts, because the two endpoints accept different fields.
+
+The endpoint declares no default order, so the CLI sends `--sort -created`
+unless you choose another — a request log in arbitrary order is not much use.
+
+The table shows a summary. `-o json` returns the API response unchanged, which
+includes `ip_address` and `external_user_id` — the reason neither is rendered
+into the table, where a request log would otherwise put end-user PII on a shared
+screen.
+
+> **`api/openapi.json` drifts from the API in a few places**, so the request and
+> endpoint commands are written against the platform's controllers instead:
+>
+> - Filter names are `filter[http_codes]` and `filter[endpoints]`, not the
+>   singular forms the spec documents. The API ignores an unrecognised filter
+>   rather than rejecting it, so the documented names would return an unfiltered
+>   list that looks filtered.
+> - `formatted_load_time` and `formatted_response_size` are typed as strings but
+>   arrive as `{value, unit, is_good}` objects.
+> - The spec lists no filters on the requests collection; the controller accepts
+>   the full set above.
+>
+> Several filters also fail silently on a value they cannot parse — a malformed
+> `--period`, a search below the minimum length, an unrecognised metrics window —
+> so the CLI validates those before sending rather than letting the API return
+> everything as if it had filtered.
+
+### `requests get`
+
+```bash
+treblle requests get req_xxx --api api_xxx
+treblle requests get req_xxx --api api_xxx -o json | jq '.data.attributes.request.headers'
+```
+
+The detail view shows the request's identity and timing, including `ip_address`
+and `external_user_id` — unlike the list, where those would be incidental PII
+across a screenful of rows, here you named the record and its origin is the
+point of the view.
+
+What it does not print is the captured traffic itself: `request_data`,
+`request`, `response`, `server`, `queries`, `security_data` and `log_file`.
+Those routinely carry `Authorization` headers, cookies and request bodies, so
+they are left to `-o json`.
+
+### `endpoints list`
+
+```bash
+treblle endpoints list --api api_xxx
+treblle endpoints list --api api_xxx --zombie
+treblle endpoints list --api api_xxx --period day,7 --sort -requests
+treblle endpoints list --api api_xxx --all -o json | jq '.data[].attributes.path'
+```
+
+| Flag | Filter |
+|---|---|
+| `--search` | endpoint path |
+| `--method` | HTTP method, comma-separated |
+| `--in-docs` | only endpoints in the docs (`--in-docs=false` for those excluded) |
+| `--has-problems` | only endpoints with problems (`--has-problems=false` for those without) |
+| `--zombie` | only zombie endpoints — no traffic in 30 days |
+
+Sorts: `path`, `rpm`, `requests`, `latency`, `created`, `updated`. Prefix with
+`-` for descending. A third distinct set: `latency` maps to `average_load_time`
+here and to `load_time` on requests.
+
+`--period` sets the window that request counts and load times are measured over,
+defaulting to the last 90 days. It is not a row filter — it changes the numbers,
+not which endpoints are listed. The API recognises a fixed set of windows
+(`minute,1`, `minute,5`, `hour,1`, `hour,24`, `hour,48`, `hour,72`, `day,1`
+through `day,180`, `week,1`, `week,2`, `month,1` to `month,3`) and silently
+falls back to 90 days for anything else, so the CLI rejects an unrecognised one.
+
+### `endpoints get`
+
+```bash
+treblle endpoints get ep_xxx --api api_xxx
+treblle endpoints get ep_xxx --api api_xxx --period day,7
+treblle endpoints get ep_xxx --api api_xxx -o json | jq '.data.attributes.request_schema'
+```
+
+The detail view shows a summary with period-over-period changes. The request and
+response schemas and the traffic sparkline (`graph_data`) run to kilobytes each
+and are left to `-o json`.
 
 ## Configuration
 

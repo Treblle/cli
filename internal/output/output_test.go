@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -81,5 +82,58 @@ func TestDash(t *testing.T) {
 	}
 	if Dash("x") != "x" {
 		t.Error("non-empty values should pass through")
+	}
+}
+
+func TestFieldsAlignsValuesPastTheLongestLabel(t *testing.T) {
+	var b bytes.Buffer
+	err := Fields(&b, []Field{
+		{Label: "Path", Value: "/v1/invoices"},
+		{Label: "Average load time", Value: "142ms"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected one line per field, got %d:\n%s", len(lines), b.String())
+	}
+	// Values line up in a single column regardless of label length.
+	var cols []int
+	for _, l := range lines {
+		cols = append(cols, strings.Index(l, strings.Fields(l)[len(strings.Fields(l))-1]))
+	}
+	if cols[0] != cols[1] {
+		t.Errorf("values are not aligned (columns %v):\n%s", cols, b.String())
+	}
+}
+
+func TestBoolReadsAsYesNo(t *testing.T) {
+	if Bool(true) != "yes" || Bool(false) != "no" {
+		t.Errorf("Bool renders %q/%q, want yes/no", Bool(true), Bool(false))
+	}
+}
+
+// The API returns counts as floats. A whole one must not render as "1200000.0".
+func TestNumberDropsTheDecimalOnWholeCounts(t *testing.T) {
+	if got := Number(1200000); got != "1.2M" {
+		t.Errorf("Number(1200000) = %q, want 1.2M", got)
+	}
+	if got := Number(0); got != "0" {
+		t.Errorf("Number(0) = %q, want 0", got)
+	}
+}
+
+// Count's K/M abbreviation is for counts. A measured value must not pick it up:
+// 1840 milliseconds is not "1.8K" of anything.
+func TestDecimalKeepsMeasuredValuesUnabbreviated(t *testing.T) {
+	cases := map[float64]string{
+		1840: "1840", 142.4: "142.4", 142.456: "142.46", 0: "0", 1.2: "1.2",
+	}
+	for in, want := range cases {
+		if got := Decimal(in); got != want {
+			t.Errorf("Decimal(%v) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -102,6 +102,8 @@ func NewRootCommand(version string) *cobra.Command {
 		newAuthCommand(app),
 		newConfigureCommand(app),
 		newAPIsCommand(app),
+		newRequestsCommand(app),
+		newEndpointsCommand(app),
 	)
 
 	return root
