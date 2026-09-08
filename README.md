@@ -1,54 +1,126 @@
 # treblle
 
-A CLI for the [Treblle Platform](https://treblle.com) API.
+The command-line interface for the [Treblle Platform](https://treblle.com).
 
-This is a first version, deliberately small: it authenticates, remembers a
-workspace, reads the APIs in it along with their endpoints and the requests they
-logged, and uploads and scores their OpenAPI specifications. The layering
-underneath (profiles, transport, rendering) is built so further commands are
-additive.
+List the APIs in your workspace, inspect the requests and endpoints Treblle has
+observed, upload OpenAPI specifications, and score them against Treblle's
+governance rules — from your terminal or from CI.
+
+```console
+$ treblle apis list
+┌───────────────┬───────────┬────────────┬────────┬─────────┬───────────────┐
+│NAME           │SDK        │REQUESTS    │SCORE   │ISSUES   │LAST REQUEST   │
+├───────────────┼───────────┼────────────┼────────┼─────────┼───────────────┤
+│Billing API    │laravel    │1.2M        │A       │0        │2m ago         │
+│Identity API   │express    │410K        │C       │7        │11m ago        │
+└───────────────┴───────────┴────────────┴────────┴─────────┴───────────────┘
+
+$ treblle governance design-time --api api_xxx --fail-under 80
+Grade:         A
+Score:         91.5%
+Spec version:  2.1.0
+Uploaded:      2d ago
+```
+
+---
+
+## Contents
+
+- [Install](#install)
+- [Quickstart](#quickstart)
+- [Command reference](#command-reference)
+- [Using the CLI](#using-the-cli)
+- [Governance and failing a build](#governance-and-failing-a-build)
+- [Running in CI/CD](#running-in-cicd)
+- [Configuration](#configuration)
+- [Development](#development)
+
+---
 
 ## Install
+
+### With Go
 
 ```bash
 go install github.com/Treblle/cli/cmd/treblle@latest
 ```
 
-Or build from a checkout:
+Requires Go 1.25 or newer. The binary lands in `$(go env GOPATH)/bin` — make
+sure that directory is on your `PATH`.
+
+### Download a release binary
+
+Prebuilt binaries for macOS, Linux and Windows (amd64 and arm64) are attached to
+every [release](https://github.com/Treblle/cli/releases). No runtime is needed —
+it is a single static binary.
 
 ```bash
+VERSION=0.1.2          # see the releases page for the latest
+OS=darwin              # darwin | linux | windows
+ARCH=arm64             # amd64 | arm64
+
+curl -sSLO "https://github.com/Treblle/cli/releases/download/v${VERSION}/treblle_${VERSION}_${OS}_${ARCH}.tar.gz"
+tar -xzf "treblle_${VERSION}_${OS}_${ARCH}.tar.gz"
+sudo mv treblle /usr/local/bin/
+
+treblle --version
+```
+
+Every release also publishes a `checksums.txt` if you want to verify the
+download. On Windows the archive is a `.zip` instead of a `.tar.gz`.
+
+### From source
+
+```bash
+git clone https://github.com/Treblle/cli.git
+cd cli
+
 make build      # -> ./bin/treblle
 make install    # -> $GOPATH/bin/treblle
 ```
 
-## Getting started
+---
+
+## Quickstart
+
+Three commands and you are running:
 
 ```bash
 treblle auth login     # paste a personal access token
-treblle configure      # choose a workspace
-treblle apis list
-treblle requests list --api api_xxx
-treblle endpoints list --api api_xxx
-treblle governance design-time --api api_xxx
+treblle configure      # choose the workspace to work in
+treblle apis list      # confirm it works
 ```
+
+`treblle configure` also runs the login step if you have not authenticated yet,
+so it works as a single entry point too.
 
 ### Creating a token
 
-`treblle auth login` prints the link, but two details are easy to miss and both
-prevent the token from working:
+`treblle auth login` prints a link to
+[your Treblle developer settings](https://auth.treblle.com/developer-settings).
+Two details there are easy to miss, and both stop the token from working:
 
-- **Set the app to `platform`.** A token scoped to another Treblle app
-  authenticates successfully but carries no permissions here, so every command
-  fails with `403`. `treblle auth login` checks this and refuses a wrong-scoped
-  token rather than saving it.
-- **Multi-factor authentication must be enabled** on your account, or token
-  creation is silently refused.
+> [!IMPORTANT]
+> - **Set the app to `platform`.** A token scoped to a different Treblle app
+>   authenticates fine but carries no permissions here, so every command fails
+>   with `403`. `treblle auth login` catches this and refuses the token rather
+>   than saving something that cannot work.
+> - **Multi-factor authentication must be enabled** on your account, or token
+>   creation is silently refused.
 
 Choosing **Never** for the expiry means you never have to repeat this.
 
-## Commands
+Check where you stand at any time:
 
-| Command | Description |
+```bash
+treblle auth status
+```
+
+---
+
+## Command reference
+
+| Command | What it does |
 |---|---|
 | `treblle auth login` | Authenticate with a personal access token |
 | `treblle auth status` | Show the active profile, user, app scope and token expiry |
@@ -65,7 +137,39 @@ Choosing **Never** for the expiry means you never have to repeat this.
 | `treblle governance design-time --api <id>` | Score the uploaded specification |
 | `treblle governance run-time --api <id>` | Score the observed traffic |
 
-### `apis list`
+Every command supports `--help`. Most have short aliases — `api`, `request`,
+`endpoint`, `spec`, `gov`, and `show` in place of `get`.
+
+### Global flags
+
+| Flag | Purpose |
+|---|---|
+| `--profile <name>` | Use a named configuration profile (default `default`) |
+| `--workspace <id>` | Operate on a specific workspace, ignoring the saved one |
+| `-o, --output <format>` | `table` (default) or `json` |
+| `--version` | Print the CLI version |
+
+Every list command (`apis`, `requests`, `endpoints`, `specs`) also takes
+`--limit` and `--all`.
+
+> [!NOTE]
+> The API caps a page at 100 results. Use `--all` to fetch every page rather
+> than passing a large `--limit`.
+
+> [!TIP]
+> `-o json` returns the API response **unchanged**, which is exactly what you
+> want for `jq` and for scripting. Note that it includes fields the tables
+> deliberately leave out — `api_key`, `ip_address`, `external_user_id` — so
+> tables stay safe to show on a shared screen.
+
+---
+
+## Using the CLI
+
+Everything except `apis` is scoped to a single API, so those commands need
+`--api`. Get an id from `treblle apis list`.
+
+### Listing APIs
 
 ```bash
 treblle apis list
@@ -74,20 +178,23 @@ treblle apis list --sort -requests --limit 50
 treblle apis list --all -o json | jq '.data[].attributes.name'
 ```
 
-Sorts: `name`, `score`, `issues`, `requests`, `latency`, `created`, `updated`,
-`last-request`. Prefix with `-` for descending.
+| Flag | Filter |
+|---|---|
+| `--search` | name or URL |
+| `--sdk` | SDK, for example `laravel`, `express`, `django` |
+| `--type` | API type |
+| `--category` | category id |
+| `--environment` | environment id |
 
-The table shows a summary. `-o json` returns the API response unchanged, which
-includes fields the table omits — among them `api_key`, which is why it is never
-rendered into the table.
+Sort by `name`, `score`, `issues`, `requests`, `latency`, `created`, `updated`
+or `last-request`. Prefix with `-` for descending.
 
-The API caps a page at 100 results, so use `--all` rather than a large `--limit`
-to fetch everything.
+```bash
+treblle apis get api_xxx
+treblle apis get api_xxx -o json | jq '.data.attributes.api_key'
+```
 
-### `requests list`
-
-Requests are scoped per API, so `--api` is required — get an id from
-`treblle apis list`.
+### Inspecting requests
 
 ```bash
 treblle requests list --api api_xxx
@@ -99,65 +206,31 @@ treblle requests list --api api_xxx --all -o json | jq '.data[].attributes.path'
 | Flag | Filter |
 |---|---|
 | `--search` | request path, at least 3 characters |
-| `--status` | status code — comma-separated, and `4xx`-style classes are accepted |
+| `--status` | status code — comma-separated, and `4xx`-style classes work |
 | `--method` | HTTP method, comma-separated |
 | `--endpoint` | endpoint id, comma-separated |
-| `--period` | time period, as `unit,value` — `minute`, `hour`, `day`, `week` or `month` (for example `hour,24`) |
+| `--period` | time window, as `unit,value` — `minute`, `hour`, `day`, `week`, `month` (e.g. `hour,24`) |
 | `--user` | external user id |
 
-Sorts: `created`, `path`, `method`, `endpoint`, `latency`, `threat`, `device`,
-`location`. Prefix with `-` for descending. These differ from `apis list`'s
-sorts, because the two endpoints accept different fields.
-
-The endpoint declares no default order, so the CLI sends `--sort -created`
-unless you choose another — a request log in arbitrary order is not much use.
-
-The table shows a summary. `-o json` returns the API response unchanged, which
-includes `ip_address` and `external_user_id` — the reason neither is rendered
-into the table, where a request log would otherwise put end-user PII on a shared
-screen.
-
-> **`api/openapi.json` drifts from the API in a few places**, so the request and
-> endpoint commands are written against the platform's controllers instead:
->
-> - Filter names are `filter[http_codes]` and `filter[endpoints]`, not the
->   singular forms the spec documents. The API ignores an unrecognised filter
->   rather than rejecting it, so the documented names would return an unfiltered
->   list that looks filtered.
-> - `formatted_load_time` and `formatted_response_size` are typed as strings but
->   arrive as `{value, unit, is_good}` objects.
-> - The spec lists no filters on the requests collection; the controller accepts
->   the full set above.
->
-> Several filters also fail silently on a value they cannot parse — a malformed
-> `--period`, a search below the minimum length, an unrecognised metrics window —
-> so the CLI validates those before sending rather than letting the API return
-> everything as if it had filtered.
-
-### `requests get`
+Sort by `created`, `path`, `method`, `endpoint`, `latency`, `threat`, `device`
+or `location`. Newest first unless you say otherwise.
 
 ```bash
 treblle requests get req_xxx --api api_xxx
 treblle requests get req_xxx --api api_xxx -o json | jq '.data.attributes.request.headers'
 ```
 
-The detail view shows the request's identity and timing, including `ip_address`
-and `external_user_id` — unlike the list, where those would be incidental PII
-across a screenful of rows, here you named the record and its origin is the
-point of the view.
+The detail view prints identity and timing. The captured traffic itself —
+headers, bodies, queries, server data — routinely carries `Authorization`
+headers and cookies, so it is left to `-o json`.
 
-What it does not print is the captured traffic itself: `request_data`,
-`request`, `response`, `server`, `queries`, `security_data` and `log_file`.
-Those routinely carry `Authorization` headers, cookies and request bodies, so
-they are left to `-o json`.
-
-### `endpoints list`
+### Exploring endpoints
 
 ```bash
 treblle endpoints list --api api_xxx
 treblle endpoints list --api api_xxx --zombie
 treblle endpoints list --api api_xxx --period day,7 --sort -requests
-treblle endpoints list --api api_xxx --all -o json | jq '.data[].attributes.path'
+treblle endpoints get ep_xxx --api api_xxx
 ```
 
 | Flag | Filter |
@@ -168,79 +241,51 @@ treblle endpoints list --api api_xxx --all -o json | jq '.data[].attributes.path
 | `--has-problems` | only endpoints with problems (`--has-problems=false` for those without) |
 | `--zombie` | only zombie endpoints — no traffic in 30 days |
 
-Sorts: `path`, `rpm`, `requests`, `latency`, `created`, `updated`. Prefix with
-`-` for descending. A third distinct set: `latency` maps to `average_load_time`
-here and to `load_time` on requests.
+Sort by `path`, `rpm`, `requests`, `latency`, `created` or `updated`.
 
-`--period` sets the window that request counts and load times are measured over,
-defaulting to the last 90 days. It is not a row filter — it changes the numbers,
-not which endpoints are listed. The API recognises a fixed set of windows
-(`minute,1`, `minute,5`, `hour,1`, `hour,24`, `hour,48`, `hour,72`, `day,1`
-through `day,180`, `week,1`, `week,2`, `month,1` to `month,3`) and silently
-falls back to 90 days for anything else, so the CLI rejects an unrecognised one.
+> [!WARNING]
+> `endpoints --period` **changes the numbers, not which rows appear** — it sets
+> the window that request counts and load times are measured over, defaulting to
+> 90 days. It also accepts only a fixed set of windows (`minute,1`, `minute,5`,
+> `hour,1`, `hour,24`, `hour,48`, `hour,72`, `day,1` through `day,180`, `week,1`,
+> `week,2`, `month,1` to `month,3`); anything else is rejected rather than
+> silently falling back to 90 days. This is unlike
+> `governance run-time --period`, which is free-form.
 
-### `endpoints get`
-
-```bash
-treblle endpoints get ep_xxx --api api_xxx
-treblle endpoints get ep_xxx --api api_xxx --period day,7
-treblle endpoints get ep_xxx --api api_xxx -o json | jq '.data.attributes.request_schema'
-```
-
-The detail view shows a summary with period-over-period changes. The request and
-response schemas and the traffic sparkline (`graph_data`) run to kilobytes each
-and are left to `-o json`.
-
-### `apis get`
-
-```bash
-treblle apis get api_xxx
-treblle apis get api_xxx -o json | jq '.data.attributes.api_key'
-```
-
-As with the list, `api_key` is not printed — a detail view is as likely to end
-up on a shared screen or in a pasted log. It stays reachable through `-o json`.
-
-### `specs list` / `specs get`
+### Managing specifications
 
 ```bash
 treblle specs list --api api_xxx
 treblle specs list --api api_xxx --sort -score
 treblle specs get spec_xxx --api api_xxx
-```
 
-Newest first. Sorts: `file`, `version`, `created`, `source`, `score`,
-`uploader`. A specification still being generated is not listed until it
-completes, and a generated one has no uploader.
-
-### `specs upload`
-
-```bash
 treblle specs upload openapi.yaml --api api_xxx
-treblle specs upload openapi.json --api api_xxx --yes      # no prompt, for CI
+treblle specs upload openapi.json --api api_xxx --yes    # no prompt, for CI
 ```
 
-Accepts `.json`, `.yaml` and `.yml` up to 15 MB. The upload **adds a version**
+Uploads accept `.json`, `.yaml` and `.yml` up to 15 MB, and **add a version**
 rather than replacing anything — the API rejects a version it already holds. The
 version comes from `info.version` in the document and must read as `1.0.0` or
 `v1`.
 
-This is the one command that writes, so it confirms first. Without a terminal it
-refuses rather than proceeding, the same way `configure` refuses to guess a
-workspace: pass `--yes` in a pipeline to be explicit about it.
+`specs list` takes `--search` to filter by file name or version, and sorts by
+`file`, `version`, `created`, `source`, `score` or `uploader`. A specification
+that is still being generated is not listed until it completes.
 
-Only the extension and the file size are checked locally, purely to avoid
-sending 15 MB the API will reject. Everything about the document — the OpenAPI
-version, `info.title`, the `info.version` format — is left to the API, whose
-rejections already carry a usable message and detail.
+> [!IMPORTANT]
+> `specs upload` is the one command that writes, so it asks for confirmation.
+> With no terminal attached it refuses instead of guessing — pass `--yes` in a
+> pipeline. Uploading also **queues** a governance run, so neither the new
+> version nor its score is readable immediately.
 
-Uploading queues a governance run, so the new score is not readable immediately.
+---
 
-### `governance design-time` / `governance run-time`
+## Governance and failing a build
 
-Governance is two reports, not one: **design-time** scores the uploaded
-specification, **run-time** scores the traffic Treblle has observed. The API
-keeps them as separate endpoints, so the CLI keeps them as sibling subcommands.
+Governance is two separate reports:
+
+- **`design-time`** scores the OpenAPI specification you uploaded.
+- **`run-time`** scores the traffic Treblle has actually observed.
 
 ```bash
 treblle governance design-time --api api_xxx
@@ -251,14 +296,14 @@ treblle governance run-time --api api_xxx
 treblle governance run-time --api api_xxx --period day,30 --tests
 ```
 
-Both print the overall grade, then a per-category breakdown with a count of
-tests that did not pass. `--tests` lists those findings in full, with the reason
-and remediation the report attaches to each.
+Both print an overall grade, then a per-category breakdown with a count of tests
+that did not pass. `--tests` lists those findings in full, with the reason and
+the remediation attached to each.
 
 ```
 Grade:         C
 Score:         72.5%
-Spec version:  2
+Spec version:  1.4.0
 Uploaded:      2d ago
 
 ┌───────────────┬───────┬───────┬───────┬─────────┐
@@ -269,41 +314,53 @@ Uploaded:      2d ago
 └───────────────┴───────┴───────┴───────┴─────────┘
 ```
 
-An API that has never been scored is not an error: both endpoints answer with a
-zero score and an `F`. The CLI says so rather than reporting that as a real
-failing grade.
+`run-time --period` takes any `unit,value` and defaults to `day,7`.
 
-`run-time --period` takes any `unit,value` and defaults to `day,7`. Note this is
-the free-form filter, unlike `endpoints --period`, which the API matches against
-a fixed set.
+### `--fail-under`
 
-### Failing a build on the score
-
-`--fail-under` turns either report into a build step. Both commands accept it:
+`--fail-under` turns either report into a build step. It takes a percentage
+against the overall score, and it is *under* — a score exactly on the threshold
+passes.
 
 ```bash
 treblle governance design-time --api api_xxx --fail-under 80 --tests
 treblle governance run-time --api api_xxx --fail-under 90 --period day,30
 ```
 
-The threshold is a percentage against the overall score, and it is *under*: a
-score exactly on the threshold passes. Grades are deliberately not accepted —
-the API documents `grade` as an unconstrained string, so an ordering of the
-letters would be the CLI inventing a contract it cannot check.
+The report is printed **before** the verdict, so a failing gate still leaves the
+score and its categories in the log. `-o json` is unaffected: stdout stays
+parseable either way, and the verdict goes to stderr and the exit code.
 
-**An API that was never scored fails the gate**, even at `--fail-under 0`.
-Design-time answers an API with no uploaded specification with a zero score and
-an `F`; run-time answers a window with no governance runs the same way. Passing
-those would defeat the point, since they are exactly the states a pipeline is
-trying to catch. Note the consequence for run-time: a freshly deployed API with
-a short `--period` legitimately has no data yet, and will fail.
+> [!WARNING]
+> **An API that was never scored fails the gate, even at `--fail-under 0`.**
+> Design-time answers an API with no uploaded specification with a zero score and
+> an `F`, and run-time answers a window with no governance runs the same way.
+> Those are exactly the states a pipeline should catch — but note the
+> consequence: a freshly deployed API with a short `--period` legitimately has no
+> data yet, and will fail.
 
-The report is printed before the verdict, so a failing gate still leaves the
-score and the categories behind it in the log. `-o json` is unaffected: stdout
-stays parseable whether the gate passed or failed, and the verdict goes to
-stderr and the exit code.
+Grades are not accepted as a threshold; the API documents `grade` as an
+unconstrained string, so ordering the letters would be a contract the CLI cannot
+actually check.
 
-## Exit codes
+---
+
+## Running in CI/CD
+
+The CLI is built for pipelines: a single static binary, environment variables
+instead of config files, and no prompts when there is no terminal.
+
+### 1. Set two secrets
+
+Environment variables override the config files entirely, so **CI needs no
+`~/.treblle` at all**:
+
+| Variable | Value |
+|---|---|
+| `TREBLLE_TOKEN` | A personal access token scoped to the `platform` app |
+| `TREBLLE_WORKSPACE` | The workspace id (from `treblle configure`) |
+
+### 2. Know the exit codes
 
 | Code | Meaning |
 |---|---|
@@ -314,11 +371,114 @@ stderr and the exit code.
 `2` exists so a pipeline can tell a verdict about the API from a fault in the
 run: a `--fail-under` breach is a real result and should fail the build, while an
 expired token failing the same step means the build never got an answer at all.
-Nothing but `--fail-under` returns `2` today.
+Nothing but `--fail-under` returns `2`.
+
+### GitHub Actions
+
+Gate a pull request on the design-time score:
+
+```yaml
+name: API governance
+
+on: pull_request
+
+jobs:
+  governance:
+    runs-on: ubuntu-latest
+    env:
+      TREBLLE_TOKEN: ${{ secrets.TREBLLE_TOKEN }}
+      TREBLLE_WORKSPACE: ${{ secrets.TREBLLE_WORKSPACE }}
+      TREBLLE_API: ${{ vars.TREBLLE_API }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Install the Treblle CLI
+        run: go install github.com/Treblle/cli/cmd/treblle@latest
+
+      - name: Score the API specification
+        run: treblle governance design-time --api "$TREBLLE_API" --fail-under 80 --tests
+```
+
+Publish the specification once the change is merged:
+
+```yaml
+name: Publish API specification
+
+on:
+  push:
+    branches: [main]
+    paths: ['openapi.yaml']
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      TREBLLE_TOKEN: ${{ secrets.TREBLLE_TOKEN }}
+      TREBLLE_WORKSPACE: ${{ secrets.TREBLLE_WORKSPACE }}
+      TREBLLE_API: ${{ vars.TREBLLE_API }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - run: go install github.com/Treblle/cli/cmd/treblle@latest
+      - run: treblle specs upload openapi.yaml --api "$TREBLLE_API" --yes
+```
+
+> [!IMPORTANT]
+> Keep upload and scoring in **separate runs**. An upload queues a governance run
+> asynchronously, so scoring in the very next step would grade the *previous*
+> version and report a stale result as if it were the new one.
+
+### GitLab CI
+
+```yaml
+api-governance:
+  image: golang:1.25
+  variables:
+    TREBLLE_API: api_xxx
+  before_script:
+    - go install github.com/Treblle/cli/cmd/treblle@latest
+  script:
+    - treblle governance design-time --api "$TREBLLE_API" --fail-under 80 --tests
+```
+
+Add `TREBLLE_TOKEN` and `TREBLLE_WORKSPACE` as masked, protected CI/CD variables.
+
+### Any other runner
+
+Nothing above is GitHub- or GitLab-specific. Download the release binary and
+export the two variables:
+
+```bash
+# Pin whichever version you want from the releases page.
+curl -sSL https://github.com/Treblle/cli/releases/download/v0.1.2/treblle_0.1.2_linux_amd64.tar.gz | tar -xz
+export TREBLLE_TOKEN="$MY_SECRET_TOKEN"
+export TREBLLE_WORKSPACE=wsp_xxx
+
+./treblle governance run-time --api api_xxx --period day,30 --fail-under 90
+```
+
+### Without a terminal
+
+With no TTY attached the CLI never prompts:
+
+```bash
+echo "$TREBLLE_PAT" | treblle auth login    # reads the token from stdin
+treblle configure --workspace wsp_xxx       # --workspace instead of a picker
+treblle specs upload openapi.yaml --api api_xxx --yes
+```
+
+---
 
 ## Configuration
 
-Two files under `~/.treblle`, split so the secret can carry a stricter mode:
+Settings live in two files under `~/.treblle`, split so the secret can carry a
+stricter mode:
 
 ```yaml
 # ~/.treblle/config.yaml  (0644)
@@ -337,13 +497,13 @@ default:
   app:        platform
 ```
 
-`credentials.yaml` is written `0600`, and the CLI refuses to read it if it is
-readable by anyone else.
+`credentials.yaml` is written `0600`, and the CLI refuses to read it if anyone
+else can.
 
 ### Profiles
 
-Profiles work like the AWS CLI's. Each is a named block in both files, selected
-with `--profile`, `TREBLLE_PROFILE`, or defaulting to `default`.
+Profiles work like the AWS CLI's: a named block in both files, selected with
+`--profile`, `TREBLLE_PROFILE`, or defaulting to `default`.
 
 ```bash
 treblle configure --profile staging
@@ -352,7 +512,7 @@ treblle apis list --profile staging
 
 ### Environment variables
 
-These override the files entirely, so CI needs no `~/.treblle` at all:
+These override the files entirely.
 
 | Variable | Purpose |
 |---|---|
@@ -362,16 +522,7 @@ These override the files entirely, so CI needs no `~/.treblle` at all:
 | `TREBLLE_PROFILE` | Profile to use |
 | `TREBLLE_CONFIG_DIR` | Config directory (default `~/.treblle`) |
 
-### Non-interactive use
-
-With no terminal attached the CLI never prompts. `auth login` reads the token
-from stdin, and `configure` requires `--workspace` instead of showing a
-picker:
-
-```bash
-echo "$TREBLLE_PAT" | treblle auth login
-treblle configure --workspace wsp_xxx
-```
+---
 
 ## Development
 
@@ -381,14 +532,41 @@ make test
 make build
 ```
 
+Contributions are welcome — open an issue or a pull request. CI runs formatting,
+`go vet`, the race-enabled test suite, and the spec check on every pull request.
+
+### Keeping up with the platform API
+
 `api/openapi.json` is a synced copy of the platform repository's spec.
 `make verify-spec` checks that every route the CLI calls still exists in it, so
-an upstream rename fails in CI rather than in someone's terminal. Refresh it
-with `make sync-spec` (set `PLATFORM_REPO` if the checkout is not at `../platform`).
+an upstream rename fails in CI rather than in someone's terminal. Refresh it with
+`make sync-spec` (set `PLATFORM_REPO` if your checkout is not at `../platform`).
 
-## Authentication roadmap
+The spec drifts from the live API in a few places, which is why the request and
+endpoint commands are written against the platform's controllers instead:
+
+- Filter names are `filter[http_codes]` and `filter[endpoints]`, not the singular
+  forms the spec documents. The API ignores an unrecognised filter rather than
+  rejecting it, so the documented names would return an unfiltered list that
+  looks filtered.
+- `formatted_load_time` and `formatted_response_size` are typed as strings but
+  arrive as `{value, unit, is_good}` objects.
+- The spec lists no filters on the requests collection; the controller accepts
+  the full set the CLI exposes.
+
+Several filters also fail silently on a value they cannot parse — a malformed
+`--period`, a search below the minimum length, an unrecognised metrics window —
+so the CLI validates those before sending rather than letting the API return
+everything as if it had filtered.
+
+### Releasing
+
+Publishing is driven by the tag. Pushing `v1.2.3` runs the tests, builds the
+binaries with GoReleaser, attaches them to a GitHub Release, and makes
+`go install github.com/Treblle/cli/cmd/treblle@v1.2.3` work.
+
+### Authentication
 
 Login goes through a `LoginStrategy` interface with one implementation today
-(paste). A browser-based loopback flow is the intended second implementation; it
-needs two endpoints on the identity service, and the seam exists so adding it
-changes no commands, no config format, and no client code.
+(paste). A browser-based loopback flow is the intended second one; the seam
+exists so adding it changes no commands, no config format, and no client code.
