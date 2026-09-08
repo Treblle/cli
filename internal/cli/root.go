@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -134,9 +135,42 @@ func NewRootCommand(version string) *cobra.Command {
 func Execute(version string) int {
 	client.Version = version
 
-	if err := NewRootCommand(version).Execute(); err != nil {
+	err := NewRootCommand(version).Execute()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return 1
 	}
-	return 0
+	return exitCode(err)
+}
+
+// Exit codes. A governance gate that is not met is a verdict about the API,
+// not a fault in the run, so it is kept distinct: a pipeline needs to tell
+// "the score is too low" from "the token expired" without parsing stderr.
+const (
+	exitOK      = 0
+	exitFailure = 1
+	exitVerdict = 2
+)
+
+// verdictError is a failure the CLI reports with its own exit code. It wraps
+// the underlying error so errors.Is and errors.As still reach it.
+type verdictError struct {
+	code int
+	err  error
+}
+
+func (e *verdictError) Error() string { return e.err.Error() }
+func (e *verdictError) Unwrap() error { return e.err }
+
+// exitCode maps an error from the command tree to a process exit code. It is
+// separate from Execute so the mapping is testable without running the whole
+// binary.
+func exitCode(err error) int {
+	if err == nil {
+		return exitOK
+	}
+	var v *verdictError
+	if errors.As(err, &v) {
+		return v.code
+	}
+	return exitFailure
 }

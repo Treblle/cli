@@ -315,3 +315,175 @@ func TestGovernanceRequiresAReportKind(t *testing.T) {
 		}
 	}
 }
+
+// The governance fixtures score 72.5 (design-time) and 81 (run-time).
+
+func TestGovernanceFailUnderExitsTwoBelowTheThreshold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, governanceBody)
+	}))
+	defer srv.Close()
+
+	stdout, _, err := runCLI(t, srv.URL, "governance", "design-time", "--api", "api-1", "--fail-under", "80")
+	if err == nil {
+		t.Fatal("a score of 72.5 should not meet a threshold of 80")
+	}
+	if got := exitCode(err); got != exitVerdict {
+		t.Errorf("exit code = %d, want %d - a low score is a verdict, not a fault", got, exitVerdict)
+	}
+	if !strings.Contains(err.Error(), "72.5") || !strings.Contains(err.Error(), "80") {
+		t.Errorf("error should name both the score and the threshold, got: %v", err)
+	}
+	// The numbers behind the verdict are what makes the failure actionable, so
+	// the report is still printed in full.
+	if !strings.Contains(stdout, "Security") {
+		t.Errorf("a failing gate should still print the report:\n%s", stdout)
+	}
+}
+
+func TestGovernanceFailUnderPassesAtOrAboveTheThreshold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, governanceBody)
+	}))
+	defer srv.Close()
+
+	// The boundary is the decision --fail-under names: "under", so a score
+	// exactly on the threshold passes.
+	for _, threshold := range []string{"70", "72.5"} {
+		stdout, _, err := runCLI(t, srv.URL, "governance", "design-time", "--api", "api-1", "--fail-under", threshold)
+		if err != nil {
+			t.Fatalf("--fail-under %s should pass a score of 72.5: %v", threshold, err)
+		}
+		if !strings.Contains(stdout, "meets the required") {
+			t.Errorf("a met threshold should be stated in the log:\n%s", stdout)
+		}
+	}
+}
+
+// Without the flag the reports are unchanged: nothing fails, and no verdict
+// line appears in output a human is reading.
+func TestGovernanceWithoutFailUnderNeverFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, governanceBody)
+	}))
+	defer srv.Close()
+
+	stdout, _, err := runCLI(t, srv.URL, "governance", "design-time", "--api", "api-1")
+	if err != nil {
+		t.Fatalf("a report read without a threshold should not fail: %v", err)
+	}
+	if strings.Contains(stdout, "meets the required") {
+		t.Errorf("no threshold was set, so none should be reported:\n%s", stdout)
+	}
+}
+
+// The case the gate exists for: an API with no specification scores zero and is
+// answered with an empty report, so a gate that ignored it would pass silently
+// in exactly the situation a pipeline wants to catch.
+func TestGovernanceFailUnderFailsAnUnscoredAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, body, want string
+	}{
+		{
+			name: "design-time",
+			kind: "design-time",
+			body: `{"message":"ok","data":{"id":"api-1","type":"DesignTimeGovernance","attributes":{
+			  "overall_governance_score":0,"overall_governance_grade":"F","spec_version":null,
+			  "spec_uploaded_at":null,"categories":[]}}}`,
+			want: "no specification has been uploaded",
+		},
+		{
+			name: "run-time",
+			kind: "run-time",
+			body: `{"message":"ok","data":{"id":"api-1","type":"RuntimeGovernance","attributes":{
+			  "overall_governance_score":0,"overall_governance_grade":"F","last_check_done_at":null,"categories":[]}}}`,
+			want: "no run-time governance has been recorded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+
+			// Zero is the weakest threshold there is, and an unscored API must
+			// still fail it: there is no score to compare, not a score of nought.
+			_, _, err := runCLI(t, srv.URL, "governance", tc.kind, "--api", "api-1", "--fail-under", "0")
+			if err == nil {
+				t.Fatal("an unscored API should not pass a governance gate")
+			}
+			if got := exitCode(err); got != exitVerdict {
+				t.Errorf("exit code = %d, want %d", got, exitVerdict)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error should explain why there is nothing to score, got: %v", err)
+			}
+		})
+	}
+}
+
+// A pipeline reading the report with jq needs stdout to stay parseable whether
+// or not the gate failed.
+func TestGovernanceFailUnderKeepsJSONOnStdout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, governanceBody)
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		threshold string
+		wantFail  bool
+	}{
+		{"80", true},
+		{"70", false},
+	} {
+		stdout, _, err := runCLI(t, srv.URL,
+			"governance", "design-time", "--api", "api-1", "-o", "json", "--fail-under", tc.threshold)
+		if gotFail := err != nil; gotFail != tc.wantFail {
+			t.Fatalf("--fail-under %s: failed = %v, want %v (%v)", tc.threshold, gotFail, tc.wantFail, err)
+		}
+		var payload map[string]any
+		if jsonErr := json.Unmarshal([]byte(stdout), &payload); jsonErr != nil {
+			t.Errorf("--fail-under %s left stdout unparseable: %v\n%s", tc.threshold, jsonErr, stdout)
+		}
+	}
+}
+
+// A threshold outside 0-100 is a mistake in the pipeline, not a verdict about
+// the API, so it exits 1 and never reaches the API.
+func TestGovernanceFailUnderRejectsAnImpossibleThreshold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("no request should be made for a threshold that cannot be met")
+	}))
+	defer srv.Close()
+
+	_, _, err := runCLI(t, srv.URL, "governance", "design-time", "--api", "api-1", "--fail-under", "101")
+	if err == nil {
+		t.Fatal("expected an error for a threshold above 100")
+	}
+	if got := exitCode(err); got != exitFailure {
+		t.Errorf("exit code = %d, want %d - a bad flag is a fault, not a verdict", got, exitFailure)
+	}
+	if !strings.Contains(err.Error(), "between 0 and 100") {
+		t.Errorf("error should name the range, got: %v", err)
+	}
+}
+
+func TestGovernanceRunTimeFailUnderGatesOnItsOwnScore(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, runTimeGovernanceBody)
+	}))
+	defer srv.Close()
+
+	if _, _, err := runCLI(t, srv.URL, "governance", "run-time", "--api", "api-1", "--fail-under", "80"); err != nil {
+		t.Fatalf("a score of 81 should meet a threshold of 80: %v", err)
+	}
+
+	_, _, err := runCLI(t, srv.URL, "governance", "run-time", "--api", "api-1", "--fail-under", "90")
+	if err == nil {
+		t.Fatal("a score of 81 should not meet a threshold of 90")
+	}
+	if got := exitCode(err); got != exitVerdict {
+		t.Errorf("exit code = %d, want %d", got, exitVerdict)
+	}
+}

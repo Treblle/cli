@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -35,6 +36,7 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 		apiID       string
 		specVersion string
 		showTests   bool
+		failUnder   float64
 	)
 
 	cmd := &cobra.Command{
@@ -57,28 +59,30 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 			q := url.Values{}
 			setFilters(q, map[string]string{"filter[spec_version]": specVersion})
 
+			gate := newGovernanceGate(cmd, failUnder)
+			if err := gate.validate(); err != nil {
+				return err
+			}
+
 			g, raw, err := fetchGovernance(cmd, c, client.PathAPIDesignTimeGovernance(workspace, apiID), q)
 			if err != nil {
 				return err
 			}
-			if format == output.FormatJSON {
-				return output.JSON(cmd.OutOrStdout(), map[string]any{"data": raw})
+
+			// The report is printed first and judged second, so a failing gate
+			// still leaves the reader - and the CI log - the numbers behind it.
+			if err := reportGovernance(cmd, g, raw, format, showTests,
+				fmt.Sprintf("No specification has been uploaded for API %s, so there is nothing to score.\nRun: treblle specs upload <file> --api %s",
+					apiID, apiID),
+				[]output.Field{
+					{Label: "Spec version", Value: output.Dash(deref(g.SpecVersion))},
+					{Label: "Uploaded", Value: output.Since(g.SpecUploadedAt)},
+				}); err != nil {
+				return err
 			}
 
-			// An API with no specification is answered with a zero score and an
-			// "F" rather than an error, which would otherwise read as a real
-			// failing grade.
-			if len(g.Categories) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(),
-					"No specification has been uploaded for API %s, so there is nothing to score.\nRun: treblle specs upload <file> --api %s\n",
-					apiID, apiID)
-				return nil
-			}
-
-			return renderGovernance(cmd, g, showTests, []output.Field{
-				{Label: "Spec version", Value: output.Dash(deref(g.SpecVersion))},
-				{Label: "Uploaded", Value: output.Since(g.SpecUploadedAt)},
-			})
+			return gate.check(cmd, g, format,
+				fmt.Sprintf("no specification has been uploaded for API %s, so it cannot meet a governance threshold", apiID))
 		},
 	}
 
@@ -86,6 +90,8 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 	f.StringVar(&apiID, "api", "", "the API to report on, required (id from: treblle apis list)")
 	f.StringVar(&specVersion, "spec-version", "", "report on a specific specification version instead of the default")
 	f.BoolVar(&showTests, "tests", false, "list the failing and warning tests in full")
+	f.Float64Var(&failUnder, "fail-under", 0,
+		"exit 2 if the overall score is below this percentage (0-100);\nan API with no specification fails too, since it cannot meet a threshold")
 
 	return cmd
 }
@@ -95,6 +101,7 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 		apiID     string
 		period    string
 		showTests bool
+		failUnder float64
 	)
 
 	cmd := &cobra.Command{
@@ -120,26 +127,26 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 			q := url.Values{}
 			setFilters(q, map[string]string{"filter[time_period]": period})
 
+			gate := newGovernanceGate(cmd, failUnder)
+			if err := gate.validate(); err != nil {
+				return err
+			}
+
 			g, raw, err := fetchGovernance(cmd, c, client.PathAPIRunTimeGovernance(workspace, apiID), q)
 			if err != nil {
 				return err
 			}
-			if format == output.FormatJSON {
-				return output.JSON(cmd.OutOrStdout(), map[string]any{"data": raw})
+
+			if err := reportGovernance(cmd, g, raw, format, showTests,
+				fmt.Sprintf("No run-time governance has been recorded for API %s in this period, so there is nothing to score.", apiID),
+				[]output.Field{
+					{Label: "Last checked", Value: output.Since(g.LastCheckedAt)},
+				}); err != nil {
+				return err
 			}
 
-			// As with design-time, an API that has never been scored comes back
-			// as a zero rather than as an error.
-			if len(g.Categories) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(),
-					"No run-time governance has been recorded for API %s in this period, so there is nothing to score.\n",
-					apiID)
-				return nil
-			}
-
-			return renderGovernance(cmd, g, showTests, []output.Field{
-				{Label: "Last checked", Value: output.Since(g.LastCheckedAt)},
-			})
+			return gate.check(cmd, g, format,
+				fmt.Sprintf("no run-time governance has been recorded for API %s in this period, so it cannot meet a governance threshold", apiID))
 		},
 	}
 
@@ -147,6 +154,8 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 	f.StringVar(&apiID, "api", "", "the API to report on, required (id from: treblle apis list)")
 	f.StringVar(&period, "period", "", "window to report on, as unit,value (for example: day,7); default day,7")
 	f.BoolVar(&showTests, "tests", false, "list the failing and warning tests in full")
+	f.Float64Var(&failUnder, "fail-under", 0,
+		"exit 2 if the overall score is below this percentage (0-100);\nan API with no traffic scored in --period fails too, since it cannot meet a threshold")
 
 	return cmd
 }
@@ -164,6 +173,86 @@ func fetchGovernance(cmd *cobra.Command, c *client.Client, path string, q url.Va
 		return g, client.Resource[json.RawMessage]{}, fmt.Errorf("decoding governance report: %w", err)
 	}
 	return g, res.Data, nil
+}
+
+// reportGovernance writes the report in the requested format: the response
+// verbatim under --output json, otherwise the rendered summary, or unscored
+// when the API answered with no categories at all.
+//
+// It prints and nothing more. The pass/fail decision is the gate's, and runs
+// after this, so a report that fails a threshold is still shown in full rather
+// than replaced by the error.
+func reportGovernance(
+	cmd *cobra.Command,
+	g client.GovernanceReport,
+	raw client.Resource[json.RawMessage],
+	format output.Format,
+	showTests bool,
+	unscored string,
+	subject []output.Field,
+) error {
+	if format == output.FormatJSON {
+		return output.JSON(cmd.OutOrStdout(), map[string]any{"data": raw})
+	}
+
+	// An API that has never been scored is answered with a zero score and an
+	// "F" rather than an error, which would otherwise read as a real failing
+	// grade.
+	if len(g.Categories) == 0 {
+		fmt.Fprintln(cmd.OutOrStdout(), unscored)
+		return nil
+	}
+
+	return renderGovernance(cmd, g, showTests, subject)
+}
+
+// governanceGate turns a report into an exit code, so governance can be a
+// build step rather than something a human reads. It is off unless --fail-under
+// was given: the reports stay readable by hand, and only a pipeline that asks
+// for a threshold can fail on one.
+type governanceGate struct {
+	min float64
+	set bool
+}
+
+func newGovernanceGate(cmd *cobra.Command, min float64) governanceGate {
+	// Changed, not a zero check: --fail-under 0 is a deliberate (if weak) gate,
+	// and it still has to fail an API that was never scored at all.
+	return governanceGate{min: min, set: cmd.Flags().Changed("fail-under")}
+}
+
+func (gate governanceGate) validate() error {
+	if !gate.set {
+		return nil
+	}
+	if gate.min < 0 || gate.min > 100 {
+		return fmt.Errorf("--fail-under takes a percentage between 0 and 100, got %s", output.Decimal(gate.min))
+	}
+	return nil
+}
+
+// check reports the verdict. unscored explains why a report with no categories
+// cannot meet a threshold - the case that matters most, since an API with no
+// specification scores zero and would otherwise pass a gate silently.
+func (gate governanceGate) check(cmd *cobra.Command, g client.GovernanceReport, format output.Format, unscored string) error {
+	if !gate.set {
+		return nil
+	}
+	if len(g.Categories) == 0 {
+		return &verdictError{code: exitVerdict, err: errors.New(unscored)}
+	}
+	if g.Score < gate.min {
+		return &verdictError{code: exitVerdict, err: fmt.Errorf(
+			"governance score %s%% is below the required %s%%",
+			output.Decimal(g.Score), output.Decimal(gate.min))}
+	}
+	// Confirming a met threshold is worth a line in a build log, but only in
+	// table output: --output json must stay parseable on stdout.
+	if format != output.FormatJSON {
+		fmt.Fprintf(cmd.OutOrStdout(), "\nGovernance score %s%% meets the required %s%%.\n",
+			output.Decimal(g.Score), output.Decimal(gate.min))
+	}
+	return nil
 }
 
 // renderGovernance prints the summary, the per-category breakdown, and - behind

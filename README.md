@@ -277,6 +277,45 @@ failing grade.
 the free-form filter, unlike `endpoints --period`, which the API matches against
 a fixed set.
 
+### Failing a build on the score
+
+`--fail-under` turns either report into a build step. Both commands accept it:
+
+```bash
+treblle governance design-time --api api_xxx --fail-under 80 --tests
+treblle governance run-time --api api_xxx --fail-under 90 --period day,30
+```
+
+The threshold is a percentage against the overall score, and it is *under*: a
+score exactly on the threshold passes. Grades are deliberately not accepted —
+the API documents `grade` as an unconstrained string, so an ordering of the
+letters would be the CLI inventing a contract it cannot check.
+
+**An API that was never scored fails the gate**, even at `--fail-under 0`.
+Design-time answers an API with no uploaded specification with a zero score and
+an `F`; run-time answers a window with no governance runs the same way. Passing
+those would defeat the point, since they are exactly the states a pipeline is
+trying to catch. Note the consequence for run-time: a freshly deployed API with
+a short `--period` legitimately has no data yet, and will fail.
+
+The report is printed before the verdict, so a failing gate still leaves the
+score and the categories behind it in the log. `-o json` is unaffected: stdout
+stays parseable whether the gate passed or failed, and the verdict goes to
+stderr and the exit code.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | The command failed — no credentials, no workspace, a bad flag, a network or API error |
+| `2` | A governance threshold was not met |
+
+`2` exists so a pipeline can tell a verdict about the API from a fault in the
+run: a `--fail-under` breach is a real result and should fail the build, while an
+expired token failing the same step means the build never got an answer at all.
+Nothing but `--fail-under` returns `2` today.
+
 ## Configuration
 
 Two files under `~/.treblle`, split so the secret can carry a stricter mode:
