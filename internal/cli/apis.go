@@ -112,7 +112,7 @@ func newAPIsListCommand(app *App) *cobra.Command {
 // the response generically would put every key in the workspace on screen. The
 // full body remains available through --output json.
 func renderAPITable(cmd *cobra.Command, items []client.Resource[json.RawMessage]) error {
-	headers := []string{"NAME", "SDK", "REQUESTS", "SCORE", "ISSUES", "LAST REQUEST"}
+	headers := []string{"ID", "NAME", "SDK", "REQUESTS", "SCORE", "ISSUES", "LAST REQUEST"}
 	rows := make([][]string, 0, len(items))
 
 	for _, item := range items {
@@ -121,6 +121,7 @@ func renderAPITable(cmd *cobra.Command, items []client.Resource[json.RawMessage]
 			return fmt.Errorf("decoding API %s: %w", item.ID, err)
 		}
 		rows = append(rows, []string{
+			output.Dash(item.ID),
 			output.Dash(a.Name),
 			output.Dash(a.SDK),
 			output.Count(a.TotalRequests),

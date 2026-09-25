@@ -88,8 +88,9 @@ func TestAPIsListTableFormatsColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 1_200_000 requests should be abbreviated, and a null latest_request_at
-	// means the API has never been called - not a zero date.
-	for _, want := range []string{"1.2M", "never", "Laravel", "A"} {
+	// means the API has never been called - not a zero date. The API id comes
+	// from the resource envelope, not the attributes.
+	for _, want := range []string{"api-1", "1.2M", "never", "Laravel", "A"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("table missing %q:\n%s", want, stdout)
 		}
