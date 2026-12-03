@@ -147,7 +147,7 @@ func TestSanitizeDropsControlCharacters(t *testing.T) {
 		"/a\x1b]0;PWNED\x07\x1b[2JEVIL": "/a]0;PWNED[2JEVIL",
 		"one\ntwo\tthree\r":             "one two three ",
 		"c1\u009b31m":                   "c131m",
-		"rtl‮evil":                      "rtlevil",
+		"rtl\u202eevil":                 "rtlevil",
 		"unicode stays: žćč 日本":         "unicode stays: žćč 日本",
 	}
 	for in, want := range cases {
