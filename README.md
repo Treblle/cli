@@ -116,6 +116,9 @@ Check where you stand at any time:
 treblle auth status
 ```
 
+It exits non-zero unless the token is present and usable, so it works as a
+pre-flight check in a script: `treblle auth status || exit 1`.
+
 ---
 
 ## Command reference
@@ -154,7 +157,11 @@ Every list command (`apis`, `requests`, `endpoints`, `specs`) also takes
 
 > [!NOTE]
 > The API caps a page at 100 results. Use `--all` to fetch every page rather
-> than passing a large `--limit`.
+> than passing a large `--limit`. `--all` asks for full pages of 100 and writes
+> results out as they arrive, so it is safe on a large request log — but the
+> log keeps growing while it is read, so a record that arrives or is removed
+> mid-run can shift one across a page boundary unseen. Narrow a long export
+> with `--period` if you need it exact.
 
 > [!TIP]
 > `-o json` returns the API response **unchanged**, which is exactly what you
@@ -510,6 +517,13 @@ treblle configure --profile staging
 treblle apis list --profile staging
 ```
 
+### Retries
+
+A rate-limited request (HTTP 429) is retried up to three times, waiting for the
+server's `Retry-After` when it sends one. Reads are also retried after a
+gateway error (502, 503, 504) or a dropped connection. Writes are never
+repeated after those, since the upload may have landed.
+
 ### Environment variables
 
 These override the files entirely.
@@ -518,7 +532,7 @@ These override the files entirely.
 |---|---|
 | `TREBLLE_TOKEN` | Personal access token |
 | `TREBLLE_WORKSPACE` | Workspace id |
-| `TREBLLE_BASE_URL` | API base URL |
+| `TREBLLE_BASE_URL` | API base URL — must be `https://` (plain `http://` is accepted only for `localhost`) |
 | `TREBLLE_PROFILE` | Profile to use |
 | `TREBLLE_CONFIG_DIR` | Config directory (default `~/.treblle`) |
 
@@ -527,13 +541,17 @@ These override the files entirely.
 ## Development
 
 ```bash
-make check    # fmt, vet, test, verify-spec
+make check    # fmt-check, vet, test, verify-spec - what CI runs, minus the two below
+make fmt      # rewrite files with gofmt
+make lint     # staticcheck
+make vuln     # govulncheck
 make test
 make build
 ```
 
 Contributions are welcome — open an issue or a pull request. CI runs formatting,
-`go vet`, the race-enabled test suite, and the spec check on every pull request.
+`go vet`, staticcheck, govulncheck and the spec check on every pull request, and
+the race-enabled test suite on Linux, macOS and Windows.
 
 ### Keeping up with the platform API
 

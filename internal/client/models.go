@@ -30,12 +30,11 @@ type Workspace struct {
 	// not modelled here so it cannot reach rendered output by accident.
 }
 
-// Governance is the nested governance block on an API.
+// Governance is the nested governance block on an API. Only the grade is
+// rendered; the block's scores are left unmodelled, since a field nothing
+// reads can still fail the whole decode if its type ever shifts.
 type Governance struct {
-	Grade           string   `json:"grade"`
-	ScorePercentage *float64 `json:"score_percentage"`
-	OverallGrade    string   `json:"overall_grade"`
-	OverallScore    *int     `json:"overall_score"`
+	Grade string `json:"grade"`
 }
 
 // API is an API record, from GET /workspaces/{id}/apis.
@@ -46,7 +45,6 @@ type API struct {
 	URL           string     `json:"api_url"`
 	TotalRequests int        `json:"total_requests"`
 	Issues        int        `json:"issues"`
-	Score         int        `json:"score"`
 	Governance    Governance `json:"governance"`
 	// LatestRequestAt is null for an API that has never received traffic.
 	LatestRequestAt *string `json:"latest_request_at"`

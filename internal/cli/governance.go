@@ -116,7 +116,8 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 			if err := requireAPI(apiID, "governance reports"); err != nil {
 				return err
 			}
-			if err := checkTimePeriod(period); err != nil {
+			period, err := normaliseTimePeriod(period)
+			if err != nil {
 				return err
 			}
 			c, workspace, format, err := app.resolve()
@@ -307,7 +308,8 @@ func renderGovernance(cmd *cobra.Command, g client.GovernanceReport, showTests b
 			if !isFailing(t.Status) {
 				continue
 			}
-			fmt.Fprintf(out, "\n%s - %s: %s\n", cat.Title, strings.ToUpper(t.Status), t.Title)
+			fmt.Fprintf(out, "\n%s - %s: %s\n",
+				output.Sanitize(cat.Title), output.Sanitize(strings.ToUpper(t.Status)), output.Sanitize(t.Title))
 
 			// Collected and rendered in one call so the labels align with each
 			// other; a field the report did not supply is dropped rather than

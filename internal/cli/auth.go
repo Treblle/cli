@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Treblle/cli/internal/auth"
+	"github.com/Treblle/cli/internal/client"
 	"github.com/Treblle/cli/internal/config"
 	"github.com/Treblle/cli/internal/output"
 )
@@ -82,7 +85,11 @@ func newAuthStatusCommand(app *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the active profile and token status",
-		Args:  cobra.NoArgs,
+		Long: "Show the active profile and check its token against the API.\n\n" +
+			"Exits non-zero unless the token is present and usable, so it can gate a\n" +
+			"script or a CI step:\n" +
+			"  treblle auth status || exit 1",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := app.Config()
 			if err != nil {
@@ -94,22 +101,29 @@ func newAuthStatusCommand(app *App) *cobra.Command {
 			fmt.Fprintf(out, "API:       %s\n", cfg.BaseURL)
 			fmt.Fprintf(out, "Workspace: %s\n", output.Dash(cfg.Workspace))
 
+			// Each unhealthy outcome below is returned as an error, so the exit
+			// code answers "can this profile make calls?" for a script, and the
+			// message is printed once, by Execute, like any other failure.
 			if cfg.Token == "" {
-				fmt.Fprintln(out, "\nNot authenticated.\nRun: treblle auth login")
-				return nil
+				return fmt.Errorf("not authenticated\nRun: treblle auth login")
 			}
 
 			me, err := auth.Validate(cmd.Context(), cfg.BaseURL, cfg.Token)
 			if err != nil {
-				// Report rather than fail: the point of `auth status` is to
-				// explain a broken token, so a bad one is an expected outcome
-				// here and its message is the answer.
-				fmt.Fprintf(out, "\nToken is not usable:\n%v\n", err)
-				return nil
+				// Only an answer from the API says anything about the token. A
+				// failure to get one - no network, a timeout, DNS - is reported
+				// as that, or it would send the user to replace a working token.
+				var apiErr *client.APIError
+				var wrongApp *auth.WrongAppError
+				if errors.As(err, &apiErr) || errors.As(err, &wrongApp) {
+					return fmt.Errorf("token is not usable:\n%w", err)
+				}
+				return fmt.Errorf("could not check the token, so this says nothing about whether it is valid:\n%w", err)
 			}
 
-			fmt.Fprintf(out, "\nUser:      %s %s <%s>\n", me.FirstName, me.LastName, me.Email)
-			fmt.Fprintf(out, "App scope: %s\n", me.AppName)
+			fmt.Fprintf(out, "\nUser:      %s <%s>\n",
+				output.Sanitize(strings.TrimSpace(me.FirstName+" "+me.LastName)), output.Sanitize(me.Email))
+			fmt.Fprintf(out, "App scope: %s\n", output.Sanitize(me.AppName))
 			fmt.Fprintf(out, "Token:     %s\n", describeExpiry(me.TokenExpiresAt))
 			return nil
 		},

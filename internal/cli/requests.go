@@ -109,7 +109,7 @@ func newRequestsListCommand(app *App) *cobra.Command {
 				return err
 			}
 
-			if err := checkTimePeriod(period); err != nil {
+			if period, err = normaliseTimePeriod(period); err != nil {
 				return err
 			}
 
@@ -161,7 +161,8 @@ func newRequestsListCommand(app *App) *cobra.Command {
 				all:          all,
 				emptyMessage: fmt.Sprintf("No requests found for API %s.", apiID),
 				noun:         "requests",
-				render:       renderRequestTable,
+				headers:      requestRowHeaders,
+				row:          requestRow,
 			})
 		},
 	}
@@ -181,34 +182,29 @@ func newRequestsListCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-// renderRequestTable prints the summary table.
+// requestRow is one line of the summary table.
 //
 // As with the APIs table the columns are an explicit list rather than every
 // attribute: the response carries ip_address and external_user_id, and a
 // request log is the one place the CLI could print end-user PII onto a shared
 // screen. Both stay reachable through --output json.
-func renderRequestTable(cmd *cobra.Command, items []client.Resource[json.RawMessage]) error {
-	headers := []string{"METHOD", "PATH", "STATUS", "LOAD TIME", "SIZE", "WHEN"}
-	rows := make([][]string, 0, len(items))
+var requestRowHeaders = []string{"METHOD", "PATH", "STATUS", "LOAD TIME", "SIZE", "WHEN"}
 
-	for _, item := range items {
-		var r client.Request
-		if err := json.Unmarshal(item.Attributes, &r); err != nil {
-			return fmt.Errorf("decoding request %s: %w", item.ID, err)
-		}
-		rows = append(rows, []string{
-			// The API returns the enum name ("Post"); HTTP methods read as
-			// upper case everywhere else.
-			output.Dash(strings.ToUpper(r.Method)),
-			output.Dash(r.Path),
-			statusText(r.HTTPCode),
-			measureText(r.LoadTime),
-			measureText(r.ResponseSize),
-			output.Since(r.CreatedAt),
-		})
+func requestRow(item client.Resource[json.RawMessage]) ([]string, error) {
+	var r client.Request
+	if err := json.Unmarshal(item.Attributes, &r); err != nil {
+		return nil, fmt.Errorf("decoding request %s: %w", item.ID, err)
 	}
-
-	return output.Table(cmd.OutOrStdout(), headers, rows)
+	return []string{
+		// The API returns the enum name ("Post"); HTTP methods read as
+		// upper case everywhere else.
+		output.Dash(strings.ToUpper(r.Method)),
+		output.Dash(r.Path),
+		statusText(r.HTTPCode),
+		measureText(r.LoadTime),
+		measureText(r.ResponseSize),
+		output.Since(r.CreatedAt),
+	}, nil
 }
 
 // statusText renders a status code, treating a zero as absent rather than

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/output"
 )
 
 // PasteStrategy takes a personal access token the user creates in their Treblle
@@ -56,7 +57,8 @@ func (s *PasteStrategy) Login(ctx context.Context, profile *config.Resolved) (co
 		return config.Credentials{}, err
 	}
 
-	fmt.Fprintf(s.out(), "Authenticated as %s <%s>\n", strings.TrimSpace(me.FirstName+" "+me.LastName), me.Email)
+	fmt.Fprintf(s.out(), "Authenticated as %s <%s>\n",
+		output.Sanitize(strings.TrimSpace(me.FirstName+" "+me.LastName)), output.Sanitize(me.Email))
 
 	return config.Credentials{
 		Token:     token,

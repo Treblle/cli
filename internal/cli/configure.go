@@ -12,6 +12,7 @@ import (
 
 	"github.com/Treblle/cli/internal/client"
 	"github.com/Treblle/cli/internal/config"
+	"github.com/Treblle/cli/internal/output"
 )
 
 func newConfigureCommand(app *App) *cobra.Command {
@@ -103,7 +104,7 @@ func selectWorkspace(ctx context.Context, cfg *config.Resolved) (string, error) 
 		if err := json.Unmarshal(item.Attributes, &w); err != nil {
 			return "", fmt.Errorf("decoding workspace %s: %w", item.ID, err)
 		}
-		list = append(list, ws{id: item.ID, name: w.Name})
+		list = append(list, ws{id: output.Sanitize(item.ID), name: output.Sanitize(w.Name)})
 	}
 
 	// A single workspace needs no question.

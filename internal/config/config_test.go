@@ -3,8 +3,19 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// skipWithoutUnixModes skips a test of permission bits on Windows, where they
+// are not meaningful: the credentials file is protected there by the ACL it
+// inherits from the user's profile directory.
+func skipWithoutUnixModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits are not meaningful on Windows")
+	}
+}
 
 func withTempDir(t *testing.T) string {
 	t.Helper()
@@ -103,6 +114,7 @@ func TestEnvTokenDropsStoredMetadata(t *testing.T) {
 }
 
 func TestSaveCredentialsIsOwnerOnly(t *testing.T) {
+	skipWithoutUnixModes(t)
 	dir := withTempDir(t)
 
 	if err := SaveCredentials("default", Credentials{Token: "secret"}); err != nil {
@@ -120,6 +132,7 @@ func TestSaveCredentialsIsOwnerOnly(t *testing.T) {
 // A token in a group- or world-readable file is already exposed on a shared
 // machine. Refusing to read it is better than silently using it.
 func TestLoadCredentialsRefusesLooseMode(t *testing.T) {
+	skipWithoutUnixModes(t)
 	dir := withTempDir(t)
 
 	if err := SaveCredentials("default", Credentials{Token: "secret"}); err != nil {
@@ -226,5 +239,24 @@ func TestSetWorkspaceUpdatesBothViews(t *testing.T) {
 	}
 	if cfg.ToSave().Workspace != "ws-chosen" {
 		t.Errorf("ToSave().Workspace = %q, want the chosen value", cfg.ToSave().Workspace)
+	}
+}
+
+// Every request carries the token as a bearer header, so a plain-http base
+// URL would put it on the network unencrypted on the first command.
+func TestLoadRefusesInsecureBaseURL(t *testing.T) {
+	for _, bad := range []string{"http://api.treblle.com/v1", "http://10.0.0.5/v1", "ftp://api.treblle.com", "api.treblle.com/v1", "not a url"} {
+		withTempDir(t)
+		t.Setenv("TREBLLE_BASE_URL", bad)
+		if _, err := Load(""); err == nil {
+			t.Errorf("Load accepted base URL %q", bad)
+		}
+	}
+	for _, ok := range []string{"https://api.treblle.com/v1", "http://localhost:8080/v1", "http://127.0.0.1:8877/v1", "http://[::1]:8877/v1"} {
+		withTempDir(t)
+		t.Setenv("TREBLLE_BASE_URL", ok)
+		if _, err := Load(""); err != nil {
+			t.Errorf("Load rejected base URL %q: %v", ok, err)
+		}
 	}
 }

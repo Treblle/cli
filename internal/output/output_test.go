@@ -137,3 +137,46 @@ func TestDecimalKeepsMeasuredValuesUnabbreviated(t *testing.T) {
 		}
 	}
 }
+
+// Much of what is rendered is written by third parties - a logged request's
+// path comes from whoever called the customer's API - so an escape sequence in
+// it must not reach the terminal.
+func TestSanitizeDropsControlCharacters(t *testing.T) {
+	cases := map[string]string{
+		"/plain/path":                   "/plain/path",
+		"/a\x1b]0;PWNED\x07\x1b[2JEVIL": "/a]0;PWNED[2JEVIL",
+		"one\ntwo\tthree\r":             "one two three ",
+		"c1\u009b31m":                   "c131m",
+		"rtl‮evil":                      "rtlevil",
+		"unicode stays: žćč 日本":         "unicode stays: žćč 日本",
+	}
+	for in, want := range cases {
+		if got := Sanitize(in); got != want {
+			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := SanitizeMultiline("a\nb\x1b[2J"); got != "a\nb[2J" {
+		t.Errorf("SanitizeMultiline should keep line breaks only: %q", got)
+	}
+}
+
+func TestTableAndFieldsSanitizeValues(t *testing.T) {
+	var b bytes.Buffer
+	if err := Table(&b, []string{"PATH"}, [][]string{{"/a\x1b]0;PWNED\x07\nforged row"}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "\x1b]0;") || strings.Contains(b.String(), "\x07") {
+		t.Errorf("table passed an escape sequence through: %q", b.String())
+	}
+
+	b.Reset()
+	if err := Fields(&b, []Field{{Label: "Path", Value: "/a\x1b[2J\nForged: line"}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "\x1b[2J") {
+		t.Errorf("fields passed an escape sequence through: %q", b.String())
+	}
+	if strings.Count(b.String(), "\n") != 1 {
+		t.Errorf("a value must not be able to add lines: %q", b.String())
+	}
+}
