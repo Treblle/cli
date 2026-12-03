@@ -137,6 +137,7 @@ pre-flight check in a script: `treblle auth status || exit 1`.
 | `treblle specs list --api <id>` | List the specifications uploaded to an API |
 | `treblle specs get <id> --api <id>` | Show one specification |
 | `treblle specs upload <file> --api <id>` | Upload an OpenAPI specification |
+| `treblle specs sync [path]` | Find every OpenAPI 3.x specification in a directory and upload the new versions |
 | `treblle governance design-time --api <id>` | Score the uploaded specification |
 | `treblle governance run-time --api <id>` | Score the observed traffic |
 
@@ -280,10 +281,86 @@ version comes from `info.version` in the document and must read as `1.0.0` or
 that is still being generated is not listed until it completes.
 
 > [!IMPORTANT]
-> `specs upload` is the one command that writes, so it asks for confirmation.
-> With no terminal attached it refuses instead of guessing — pass `--yes` in a
-> pipeline. Uploading also **queues** a governance run, so neither the new
-> version nor its score is readable immediately.
+> `specs upload` and `specs sync` are the commands that write, so they ask for
+> confirmation. With no terminal attached they refuse instead of guessing — pass
+> `--yes` in a pipeline. Uploading also **queues** a governance run, so neither
+> the new version nor its score is readable immediately.
+
+### Syncing a repository
+
+`specs upload` sends one file you name. `specs sync` finds the specifications
+itself and uploads only what Treblle does not have yet, which is what a pipeline
+wants:
+
+1. **Find.** Every `.json`, `.yaml` and `.yml` file under the path (the current
+   directory by default) is read, and those whose top-level `openapi` field is
+   `3.x.x` are kept. Detection is by content, not file name. Swagger 2.0
+   documents and unrelated YAML or JSON are ignored, and `.git`, `node_modules`
+   and `vendor` are never searched.
+2. **Compare.** Each specification's `info.version` is checked against the
+   versions its API already holds.
+3. **Upload** the versions that are new.
+
+Every specification ends up with one of these results:
+
+| Result | Meaning |
+|---|---|
+| `uploaded` | `info.version` was new to the API, so the file was uploaded (`would-upload` with `--dry-run`) |
+| `unchanged` | That version is already on Treblle with the same content |
+| `version-conflict` | That version is already on Treblle with **different** content — the command fails |
+| `unmapped` | No API is named for the file, so it was skipped with a warning |
+| `failed` | The file has no `info.version`, or the API rejected the upload |
+
+**One specification** — name its API with `--api`:
+
+```bash
+treblle specs sync --api api_xxx --dry-run    # report only, upload nothing
+treblle specs sync --api api_xxx --yes
+treblle specs sync docs/openapi.yaml --api api_xxx --yes   # or point at the file
+```
+
+**Several specifications** — commit a `.treblle.yml` at the root of the
+repository that maps each file to its API (ids come from `treblle apis list`):
+
+```yaml
+# .treblle.yml
+specs:
+  - path: openapi.yaml
+    api: api_xxx
+  - path: services/billing/openapi.json
+    api: api_yyy
+```
+
+```bash
+treblle specs sync --dry-run
+treblle specs sync --yes
+```
+
+Paths are relative to the file. A listed path that is missing, or is not an
+OpenAPI 3.x document, is an error. A specification that is found but not listed
+is reported as `unmapped` and skipped; add `--strict` to fail on it instead, so
+a new specification cannot be added to the repository without being published.
+
+> [!IMPORTANT]
+> Treblle keeps one document per version and rejects a version it already holds,
+> so **an edited specification is only published once `info.version` is bumped**.
+> When a file differs from the version already on Treblle, `specs sync` reports
+> `version-conflict`, names the file and exits with code `2` rather than letting
+> the edit go unpublished unnoticed. Indentation, key order, comments and a
+> YAML ⇄ JSON conversion do not count as differences.
+
+| Flag | Effect |
+|---|---|
+| `--api <id>` | Upload to this API; for a path holding a single specification |
+| `--config <file>` | Use this mapping file instead of `.treblle.yml` in the path |
+| `--dry-run` | Report what would be uploaded without uploading |
+| `--yes` | Skip the confirmation prompt (required without a terminal) |
+| `--strict` | Fail when a specification has no API mapped to it |
+| `--exclude <glob>` | Leave out files or directories, matched against the relative path or the name; repeatable |
+
+Two limits to know about: a specification split across files with `$ref` is
+uploaded as it is, not bundled into one document; and uploads are attributed to
+the owner of the token.
 
 ---
 
@@ -373,12 +450,13 @@ Environment variables override the config files entirely, so **CI needs no
 |---|---|
 | `0` | Success |
 | `1` | The command failed — no credentials, no workspace, a bad flag, a network or API error |
-| `2` | A governance threshold was not met |
+| `2` | A governance threshold was not met, or `specs sync` found a specification that changed without a new `info.version` |
 
 `2` exists so a pipeline can tell a verdict about the API from a fault in the
 run: a `--fail-under` breach is a real result and should fail the build, while an
 expired token failing the same step means the build never got an answer at all.
-Nothing but `--fail-under` returns `2`.
+Only `--fail-under` and `specs sync` (a `version-conflict`, or an unmapped
+specification under `--strict`) return `2`.
 
 ### GitHub Actions
 
@@ -410,31 +488,55 @@ jobs:
         run: treblle governance design-time --api "$TREBLLE_API" --fail-under 80 --tests
 ```
 
-Publish the specification once the change is merged:
+Keep Treblle up to date with every OpenAPI specification in the repository.
+Pull requests get a report and fail if a specification was edited without a new
+version; merges to `main` upload the new versions.
+
+1. [Create a token](#creating-a-token) and add `TREBLLE_TOKEN` and
+   `TREBLLE_WORKSPACE` as repository secrets (**Settings → Secrets and variables
+   → Actions**).
+2. Tell the CLI which API each specification belongs to. With several
+   specifications, commit a [`.treblle.yml`](#syncing-a-repository). With one,
+   add a `TREBLLE_API` repository variable instead and pass it as
+   `--api "${{ vars.TREBLLE_API }}"` in both steps below.
+3. Add the workflow as `.github/workflows/treblle-specs.yml`:
 
 ```yaml
-name: Publish API specification
+name: Sync API specifications
 
 on:
+  pull_request:
   push:
     branches: [main]
-    paths: ['openapi.yaml']
 
 jobs:
-  upload:
+  sync:
     runs-on: ubuntu-latest
     env:
       TREBLLE_TOKEN: ${{ secrets.TREBLLE_TOKEN }}
       TREBLLE_WORKSPACE: ${{ secrets.TREBLLE_WORKSPACE }}
-      TREBLLE_API: ${{ vars.TREBLLE_API }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
       - run: go install github.com/Treblle/cli/cmd/treblle@latest
-      - run: treblle specs upload openapi.yaml --api "$TREBLLE_API" --yes
+
+      # Pull requests: report only. Fails if a specification changed without a
+      # new info.version.
+      - name: Check specifications
+        if: github.event_name == 'pull_request'
+        run: treblle specs sync --dry-run
+
+      # Merges to main: upload the new versions.
+      - name: Upload specifications
+        if: github.event_name == 'push'
+        run: treblle specs sync --yes
 ```
+
+The job is safe to run on every push: a specification that has not changed is
+reported as `unchanged` and nothing is uploaded. Pull requests opened from a
+fork do not receive secrets, so the check step cannot run for them.
 
 > [!IMPORTANT]
 > Keep upload and scoring in **separate runs**. An upload queues a governance run
@@ -452,6 +554,19 @@ api-governance:
     - go install github.com/Treblle/cli/cmd/treblle@latest
   script:
     - treblle governance design-time --api "$TREBLLE_API" --fail-under 80 --tests
+```
+
+To sync every specification in the repository on the default branch:
+
+```yaml
+api-specifications:
+  image: golang:1.25
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - go install github.com/Treblle/cli/cmd/treblle@latest
+  script:
+    - treblle specs sync --yes
 ```
 
 Add `TREBLLE_TOKEN` and `TREBLLE_WORKSPACE` as masked, protected CI/CD variables.
@@ -478,6 +593,7 @@ With no TTY attached the CLI never prompts:
 echo "$TREBLLE_PAT" | treblle auth login    # reads the token from stdin
 treblle configure --workspace wsp_xxx       # --workspace instead of a picker
 treblle specs upload openapi.yaml --api api_xxx --yes
+treblle specs sync --yes                    # or --dry-run, which never writes
 ```
 
 ---

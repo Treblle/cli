@@ -20,6 +20,8 @@ const (
 	RouteAPISpecs      = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications"
 	RouteAPISpec       = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/{specificationId}"
 	RouteAPISpecUpload = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/upload/user"
+	// The stored document itself, as opposed to RouteAPISpec's record of it.
+	RouteAPISpecDownload = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/{specificationId}/download"
 
 	// Governance comes in two reports: design-time scores the uploaded
 	// specification, run-time scores observed traffic. They are separate
@@ -41,6 +43,7 @@ var Routes = []string{
 	RouteAPISpecs,
 	RouteAPISpec,
 	RouteAPISpecUpload,
+	RouteAPISpecDownload,
 	RouteAPIDesignTimeGovernance,
 	RouteAPIRunTimeGovernance,
 }
@@ -94,6 +97,11 @@ func PathAPISpecs(workspaceID, apiID string) string {
 // PathAPISpec builds the path for a single specification.
 func PathAPISpec(workspaceID, apiID, specID string) string {
 	return PathAPISpecs(workspaceID, apiID) + "/" + seg(specID)
+}
+
+// PathAPISpecDownload builds the path that serves a stored specification file.
+func PathAPISpecDownload(workspaceID, apiID, specID string) string {
+	return PathAPISpec(workspaceID, apiID, specID) + "/download"
 }
 
 // PathAPIRunTimeGovernance builds the run-time governance path for an API.

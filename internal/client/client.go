@@ -88,6 +88,20 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	return c.do(req)
 }
 
+// GetRaw fetches a response body as it is served, for the routes that return a
+// file rather than a JSON:API record.
+//
+// It runs on the upload deadline: a stored specification can be as large as
+// one being uploaded, and takes as long to move in the other direction.
+func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
+	req, err := c.newRequest(ctx, http.MethodGet, path, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "*/*")
+	return c.doWith(req, &http.Client{Timeout: uploadTimeout})
+}
+
 // newRequest builds a request with the URL and headers every call shares.
 func (c *Client) newRequest(ctx context.Context, method, path string, q url.Values, body io.Reader, contentType string) (*http.Request, error) {
 	// Ids are escaped by the Path* builders, so a "/" cannot add a segment;

@@ -43,6 +43,7 @@ func newSpecsCommand(app *App) *cobra.Command {
 	cmd.AddCommand(newSpecsListCommand(app))
 	cmd.AddCommand(newSpecsGetCommand(app))
 	cmd.AddCommand(newSpecsUploadCommand(app))
+	cmd.AddCommand(newSpecsSyncCommand(app))
 	return cmd
 }
 
@@ -160,27 +161,34 @@ func readSpecFile(path string) (content []byte, name string, err error) {
 	return content, name, nil
 }
 
-// confirmUpload asks before the first command in this CLI that writes.
+// confirmUpload asks before a single-file upload.
+func confirmUpload(cmd *cobra.Command, name, apiID, workspace string, size int, yes bool) (bool, error) {
+	return confirmWrite(cmd, yes,
+		fmt.Sprintf("Re-run with --yes to upload %s to API %s", name, apiID),
+		fmt.Sprintf("Uploading %s (%s) to API %s in workspace %s.", name, byteSize(int64(size)), apiID, workspace),
+		"Upload this specification?")
+}
+
+// confirmWrite asks before a command writes to the API.
 //
 // Without a terminal it refuses rather than proceeding, matching how configure
 // handles a missing workspace: a pipeline passes --yes once and is explicit
-// about it, instead of a write happening silently in CI.
-func confirmUpload(cmd *cobra.Command, name, apiID, workspace string, size int, yes bool) (bool, error) {
+// about it, instead of a write happening silently in CI. remedy is the line
+// that tells such a caller what to run instead.
+func confirmWrite(cmd *cobra.Command, yes bool, remedy, summary, question string) (bool, error) {
 	if yes {
 		return true, nil
 	}
 
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return false, fmt.Errorf(
-			"cannot confirm the upload without a terminal\nRe-run with --yes to upload %s to API %s", name, apiID)
+		return false, fmt.Errorf("cannot confirm the upload without a terminal\n%s", remedy)
 	}
 
-	fmt.Fprintf(cmd.ErrOrStderr(), "Uploading %s (%s) to API %s in workspace %s.\n",
-		name, byteSize(int64(size)), apiID, workspace)
+	fmt.Fprintln(cmd.ErrOrStderr(), summary)
 
 	var ok bool
 	form := huh.NewForm(huh.NewGroup(
-		huh.NewConfirm().Title("Upload this specification?").Value(&ok),
+		huh.NewConfirm().Title(question).Value(&ok),
 	))
 	if err := form.Run(); err != nil {
 		return false, err

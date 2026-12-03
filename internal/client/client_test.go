@@ -475,3 +475,30 @@ func TestRetriesADroppedConnection(t *testing.T) {
 		t.Errorf("calls = %d, want a retry", calls)
 	}
 }
+
+// A stored specification is served as the file itself, so it must come back
+// byte for byte and must not be asked for as JSON:API.
+func TestGetRawReturnsTheBodyUntouched(t *testing.T) {
+	const body = "openapi: 3.0.0\n# not JSON\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer tok" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if got := r.Header.Get("Accept"); got != "*/*" {
+			t.Errorf("Accept = %q, want any type", got)
+		}
+		if want := "/" + PathAPISpecDownload("w", "a", "s"); r.URL.Path != want {
+			t.Errorf("path = %q, want %q", r.URL.Path, want)
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+
+	got, err := New(srv.URL, "tok").GetRaw(context.Background(), PathAPISpecDownload("w", "a", "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != body {
+		t.Errorf("body = %q, want %q", got, body)
+	}
+}
