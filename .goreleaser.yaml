@@ -35,3 +35,28 @@ changelog:
       - "^docs:"
       - "^test:"
       - "^chore:"
+
+# Publishes a cask to github.com/Treblle/homebrew-tap on every release, so
+# `brew install treblle/tap/treblle` and `brew upgrade` work.
+homebrew_casks:
+  - name: treblle
+    binaries:
+      - treblle
+    homepage: https://github.com/Treblle/cli
+    description: Command-line interface for the Treblle API intelligence platform
+    repository:
+      owner: Treblle
+      name: homebrew-tap
+      # The workflow's own GITHUB_TOKEN cannot push to another repository.
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    hooks:
+      post:
+        # The binaries are not notarized, so macOS would quarantine a
+        # downloaded one and refuse to run it.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/treblle"]
+          end

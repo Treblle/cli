@@ -104,8 +104,8 @@ func TestSpecsUploadAcceptsCreated(t *testing.T) {
 	}
 	// The score is recomputed by a queued job, so the user is told where to
 	// read it rather than being shown a stale one.
-	if !strings.Contains(stderr, "governance design-time") {
-		t.Errorf("expected a pointer to the governance command, got: %q", stderr)
+	if !strings.Contains(stderr, "score design-time") {
+		t.Errorf("expected a pointer to the score command, got: %q", stderr)
 	}
 }
 

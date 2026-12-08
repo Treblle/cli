@@ -13,25 +13,35 @@ import (
 	"github.com/Treblle/cli/internal/output"
 )
 
-// Governance is two reports, not one with a mode: design-time scores the
+// Scoring is two reports, not one with a mode: design-time scores the
 // uploaded specification, run-time scores observed traffic. The API keeps them
 // as separate endpoints under an API, so the CLI keeps them as sibling
 // subcommands rather than folding either into another group.
-func newGovernanceCommand(app *App) *cobra.Command {
+func newScoreCommand(app *App) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "governance",
-		Short:   "Score an API against Treblle's governance rules",
-		Aliases: []string{"gov"},
-		Long: "Score an API against Treblle's governance rules.\n\n" +
+		Use:   "score",
+		Short: "Score an API's specification or its observed traffic",
+		Long: "Score an API against Treblle's rules.\n\n" +
 			"design-time scores the uploaded OpenAPI specification.\n" +
 			"run-time scores the traffic Treblle has observed.",
 	}
-	cmd.AddCommand(newGovernanceDesignTimeCommand(app))
-	cmd.AddCommand(newGovernanceRunTimeCommand(app))
+	cmd.AddCommand(newScoreDesignTimeCommand(app))
+	cmd.AddCommand(newScoreRunTimeCommand(app))
 	return cmd
 }
 
-func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
+// newLegacyGovernanceCommand keeps "treblle governance", the name this group
+// had up to v1.2.0, working for the pipelines already written against it. It
+// is hidden so help and completion only offer "score".
+func newLegacyGovernanceCommand(app *App) *cobra.Command {
+	cmd := newScoreCommand(app)
+	cmd.Use = "governance"
+	cmd.Aliases = []string{"gov"}
+	cmd.Hidden = true
+	return cmd
+}
+
+func newScoreDesignTimeCommand(app *App) *cobra.Command {
 	var (
 		apiID       string
 		specVersion string
@@ -48,7 +58,7 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 			"Use --tests to list the individual findings.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireAPI(apiID, "governance reports"); err != nil {
+			if err := requireAPI(apiID, "score reports"); err != nil {
 				return err
 			}
 			c, workspace, format, err := app.resolve()
@@ -59,19 +69,19 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 			q := url.Values{}
 			setFilters(q, map[string]string{"filter[spec_version]": specVersion})
 
-			gate := newGovernanceGate(cmd, failUnder)
+			gate := newScoreGate(cmd, failUnder)
 			if err := gate.validate(); err != nil {
 				return err
 			}
 
-			g, raw, err := fetchGovernance(cmd, c, client.PathAPIDesignTimeGovernance(workspace, apiID), q)
+			g, raw, err := fetchScore(cmd, c, client.PathAPIDesignTimeGovernance(workspace, apiID), q)
 			if err != nil {
 				return err
 			}
 
 			// The report is printed first and judged second, so a failing gate
 			// still leaves the reader - and the CI log - the numbers behind it.
-			if err := reportGovernance(cmd, g, raw, format, showTests,
+			if err := reportScore(cmd, g, raw, format, showTests,
 				fmt.Sprintf("No specification has been uploaded for API %s, so there is nothing to score.\nRun: treblle specs upload <file> --api %s",
 					apiID, apiID),
 				[]output.Field{
@@ -82,7 +92,7 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 			}
 
 			return gate.check(cmd, g, format,
-				fmt.Sprintf("no specification has been uploaded for API %s, so it cannot meet a governance threshold", apiID))
+				fmt.Sprintf("no specification has been uploaded for API %s, so it cannot meet a score threshold", apiID))
 		},
 	}
 
@@ -96,7 +106,7 @@ func newGovernanceDesignTimeCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-func newGovernanceRunTimeCommand(app *App) *cobra.Command {
+func newScoreRunTimeCommand(app *App) *cobra.Command {
 	var (
 		apiID     string
 		period    string
@@ -109,11 +119,11 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 		Short:   "Score an API against its observed traffic",
 		Aliases: []string{"runtime"},
 		Long: "Score an API against the traffic Treblle has observed.\n\n" +
-			"--period selects the window of governance runs to report on, defaulting\n" +
+			"--period selects the window of scoring runs to report on, defaulting\n" +
 			"to the last 7 days. Use --tests to list the individual findings.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := requireAPI(apiID, "governance reports"); err != nil {
+			if err := requireAPI(apiID, "score reports"); err != nil {
 				return err
 			}
 			period, err := normaliseTimePeriod(period)
@@ -128,18 +138,18 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 			q := url.Values{}
 			setFilters(q, map[string]string{"filter[time_period]": period})
 
-			gate := newGovernanceGate(cmd, failUnder)
+			gate := newScoreGate(cmd, failUnder)
 			if err := gate.validate(); err != nil {
 				return err
 			}
 
-			g, raw, err := fetchGovernance(cmd, c, client.PathAPIRunTimeGovernance(workspace, apiID), q)
+			g, raw, err := fetchScore(cmd, c, client.PathAPIRunTimeGovernance(workspace, apiID), q)
 			if err != nil {
 				return err
 			}
 
-			if err := reportGovernance(cmd, g, raw, format, showTests,
-				fmt.Sprintf("No run-time governance has been recorded for API %s in this period, so there is nothing to score.", apiID),
+			if err := reportScore(cmd, g, raw, format, showTests,
+				fmt.Sprintf("No run-time score has been recorded for API %s in this period, so there is nothing to report.", apiID),
 				[]output.Field{
 					{Label: "Last checked", Value: output.Since(g.LastCheckedAt)},
 				}); err != nil {
@@ -147,7 +157,7 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 			}
 
 			return gate.check(cmd, g, format,
-				fmt.Sprintf("no run-time governance has been recorded for API %s in this period, so it cannot meet a governance threshold", apiID))
+				fmt.Sprintf("no run-time score has been recorded for API %s in this period, so it cannot meet a score threshold", apiID))
 		},
 	}
 
@@ -161,9 +171,9 @@ func newGovernanceRunTimeCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-// fetchGovernance reads a report, returning both the decoded form and the raw
+// fetchScore reads a report, returning both the decoded form and the raw
 // record so --output json can reproduce the response exactly.
-func fetchGovernance(cmd *cobra.Command, c *client.Client, path string, q url.Values) (client.GovernanceReport, client.Resource[json.RawMessage], error) {
+func fetchScore(cmd *cobra.Command, c *client.Client, path string, q url.Values) (client.GovernanceReport, client.Resource[json.RawMessage], error) {
 	var g client.GovernanceReport
 
 	res, err := client.GetSingle[json.RawMessage](cmd.Context(), c, path, q)
@@ -171,19 +181,19 @@ func fetchGovernance(cmd *cobra.Command, c *client.Client, path string, q url.Va
 		return g, client.Resource[json.RawMessage]{}, err
 	}
 	if err := json.Unmarshal(res.Data.Attributes, &g); err != nil {
-		return g, client.Resource[json.RawMessage]{}, fmt.Errorf("decoding governance report: %w", err)
+		return g, client.Resource[json.RawMessage]{}, fmt.Errorf("decoding score report: %w", err)
 	}
 	return g, res.Data, nil
 }
 
-// reportGovernance writes the report in the requested format: the response
+// reportScore writes the report in the requested format: the response
 // verbatim under --output json, otherwise the rendered summary, or unscored
 // when the API answered with no categories at all.
 //
 // It prints and nothing more. The pass/fail decision is the gate's, and runs
 // after this, so a report that fails a threshold is still shown in full rather
 // than replaced by the error.
-func reportGovernance(
+func reportScore(
 	cmd *cobra.Command,
 	g client.GovernanceReport,
 	raw client.Resource[json.RawMessage],
@@ -204,25 +214,25 @@ func reportGovernance(
 		return nil
 	}
 
-	return renderGovernance(cmd, g, showTests, subject)
+	return renderScore(cmd, g, showTests, subject)
 }
 
-// governanceGate turns a report into an exit code, so governance can be a
+// scoreGate turns a report into an exit code, so a score can be a
 // build step rather than something a human reads. It is off unless --fail-under
 // was given: the reports stay readable by hand, and only a pipeline that asks
 // for a threshold can fail on one.
-type governanceGate struct {
+type scoreGate struct {
 	min float64
 	set bool
 }
 
-func newGovernanceGate(cmd *cobra.Command, min float64) governanceGate {
+func newScoreGate(cmd *cobra.Command, min float64) scoreGate {
 	// Changed, not a zero check: --fail-under 0 is a deliberate (if weak) gate,
 	// and it still has to fail an API that was never scored at all.
-	return governanceGate{min: min, set: cmd.Flags().Changed("fail-under")}
+	return scoreGate{min: min, set: cmd.Flags().Changed("fail-under")}
 }
 
-func (gate governanceGate) validate() error {
+func (gate scoreGate) validate() error {
 	if !gate.set {
 		return nil
 	}
@@ -235,7 +245,7 @@ func (gate governanceGate) validate() error {
 // check reports the verdict. unscored explains why a report with no categories
 // cannot meet a threshold - the case that matters most, since an API with no
 // specification scores zero and would otherwise pass a gate silently.
-func (gate governanceGate) check(cmd *cobra.Command, g client.GovernanceReport, format output.Format, unscored string) error {
+func (gate scoreGate) check(cmd *cobra.Command, g client.GovernanceReport, format output.Format, unscored string) error {
 	if !gate.set {
 		return nil
 	}
@@ -244,22 +254,22 @@ func (gate governanceGate) check(cmd *cobra.Command, g client.GovernanceReport, 
 	}
 	if g.Score < gate.min {
 		return &verdictError{code: exitVerdict, err: fmt.Errorf(
-			"governance score %s%% is below the required %s%%",
+			"score %s%% is below the required %s%%",
 			output.Decimal(g.Score), output.Decimal(gate.min))}
 	}
 	// Confirming a met threshold is worth a line in a build log, but only in
 	// table output: --output json must stay parseable on stdout.
 	if format != output.FormatJSON {
-		fmt.Fprintf(cmd.OutOrStdout(), "\nGovernance score %s%% meets the required %s%%.\n",
+		fmt.Fprintf(cmd.OutOrStdout(), "\nScore %s%% meets the required %s%%.\n",
 			output.Decimal(g.Score), output.Decimal(gate.min))
 	}
 	return nil
 }
 
-// renderGovernance prints the summary, the per-category breakdown, and - behind
+// renderScore prints the summary, the per-category breakdown, and - behind
 // --tests - the findings. subject names what was scored, which differs between
 // the two reports.
-func renderGovernance(cmd *cobra.Command, g client.GovernanceReport, showTests bool, subject []output.Field) error {
+func renderScore(cmd *cobra.Command, g client.GovernanceReport, showTests bool, subject []output.Field) error {
 	out := cmd.OutOrStdout()
 
 	summary := append([]output.Field{

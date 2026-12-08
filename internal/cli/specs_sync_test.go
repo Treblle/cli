@@ -140,8 +140,8 @@ func TestSpecsSyncUploadsAVersionTheAPIDoesNotHold(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}
 	}
-	if !strings.Contains(stderr, "governance design-time") {
-		t.Errorf("expected a pointer to the governance command, got: %q", stderr)
+	if !strings.Contains(stderr, "score design-time") {
+		t.Errorf("expected a pointer to the score command, got: %q", stderr)
 	}
 }
 

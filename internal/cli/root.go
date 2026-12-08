@@ -125,7 +125,8 @@ func NewRootCommand(version string) *cobra.Command {
 		newRequestsCommand(app),
 		newEndpointsCommand(app),
 		newSpecsCommand(app),
-		newGovernanceCommand(app),
+		newScoreCommand(app),
+		newLegacyGovernanceCommand(app),
 	)
 
 	return root
@@ -144,7 +145,7 @@ func Execute(version string) int {
 	return exitCode(err)
 }
 
-// Exit codes. A governance gate that is not met is a verdict about the API,
+// Exit codes. A score gate that is not met is a verdict about the API,
 // not a fault in the run, so it is kept distinct: a pipeline needs to tell
 // "the score is too low" from "the token expired" without parsing stderr.
 const (
