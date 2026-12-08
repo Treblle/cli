@@ -42,10 +42,22 @@ Uploaded:      2d ago
 ### With Homebrew
 
 ```bash
-brew install treblle/tap/treblle
+brew tap treblle/tap
+brew trust --cask treblle/tap/treblle
+brew install treblle
+
+treblle --version
 ```
 
+Recent versions of Homebrew only load packages from a third-party tap once you
+have added the tap and trusted the package, which is what the first two lines
+do. If your Homebrew has no `brew trust` command, skip that line.
+
 Update later with `brew upgrade treblle`. Works on macOS and Linux.
+
+If you installed the CLI another way before, remove that copy (for example
+`rm "$(go env GOPATH)/bin/treblle"`) so the Homebrew one is the one on your
+`PATH`.
 
 ### With Go
 
