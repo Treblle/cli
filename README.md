@@ -1,10 +1,6 @@
-# treblle
+# Treblle CLI
 
-The command-line interface for the [Treblle Platform](https://treblle.com).
-
-List the APIs in your workspace, inspect the requests and endpoints Treblle has
-observed, upload OpenAPI specifications, and score them against Treblle's
-rules, from your terminal or from CI.
+The command-line interface for the [Treblle](https://treblle.com). Sync OpenAPI specs to Treblle and score them from your terminal or CI. Fail builds on low scores, and inspect your APIs, endpoints and requests.
 
 ```console
 $ treblle apis list
@@ -21,19 +17,6 @@ Score:         91.5%
 Spec version:  2.1.0
 Uploaded:      2d ago
 ```
-
----
-
-## Contents
-
-- [Install](#install)
-- [Quickstart](#quickstart)
-- [Command reference](#command-reference)
-- [Using the CLI](#using-the-cli)
-- [Scoring and failing a build](#scoring-and-failing-a-build)
-- [Running in CI/CD](#running-in-cicd)
-- [Configuration](#configuration)
-- [Development](#development)
 
 ---
 
@@ -75,7 +58,7 @@ every [release](https://github.com/Treblle/cli/releases). No runtime is needed:
 it is a single static binary.
 
 ```bash
-VERSION=0.1.2          # see the releases page for the latest
+VERSION=1.3.0          # see the releases page for the latest
 OS=darwin              # darwin | linux | windows
 ARCH=arm64             # amd64 | arm64
 
@@ -120,13 +103,10 @@ so it works as a single entry point too.
 [your Treblle developer settings](https://auth.treblle.com/developer-settings).
 Two details there are easy to miss, and both stop the token from working:
 
-> [!IMPORTANT]
-> - **Set the app to `platform`.** A token scoped to a different Treblle app
->   authenticates fine but carries no permissions here, so every command fails
->   with `403`. `treblle auth login` catches this and refuses the token rather
->   than saving something that cannot work.
-> - **Multi-factor authentication must be enabled** on your account, or token
->   creation is silently refused.
+- **Set the app to `platform`.** A token scoped to a different Treblle app
+  carries no permissions here, so `treblle auth login` refuses it.
+- **Enable multi-factor authentication** on your account first. Without it,
+  token creation is silently refused.
 
 Choosing **Never** for the expiry means you never have to repeat this.
 
@@ -160,6 +140,7 @@ pre-flight check in a script: `treblle auth status || exit 1`.
 | `treblle specs sync [path]` | Find every OpenAPI 3.x specification in a directory and upload the new versions |
 | `treblle score design-time --api <id>` | Score the uploaded specification |
 | `treblle score run-time --api <id>` | Score the observed traffic |
+| `treblle docs` | Print a reference of every command and flag, as Markdown or JSON |
 
 Every command supports `--help`. Most have short aliases: `api`, `request`,
 `endpoint`, `spec`, and `show` in place of `get`.
@@ -174,21 +155,13 @@ Every command supports `--help`. Most have short aliases: `api`, `request`,
 | `--version` | Print the CLI version |
 
 Every list command (`apis`, `requests`, `endpoints`, `specs`) also takes
-`--limit` and `--all`.
+`--limit` and `--all`. A page is capped at 100 results, so use `--all` rather
+than a larger `--limit` to fetch everything.
 
-> [!NOTE]
-> The API caps a page at 100 results. Use `--all` to fetch every page rather
-> than passing a large `--limit`. `--all` asks for full pages of 100 and writes
-> results out as they arrive, so it is safe on a large request log. But the
-> log keeps growing while it is read, so a record that arrives or is removed
-> mid-run can shift one across a page boundary unseen. Narrow a long export
-> with `--period` if you need it exact.
-
-> [!TIP]
-> `-o json` returns the API response **unchanged**, which is exactly what you
-> want for `jq` and for scripting. Note that it includes fields the tables
-> deliberately leave out (`api_key`, `ip_address`, `external_user_id`) so
-> tables stay safe to show on a shared screen.
+> [!WARNING]
+> `-o json` returns the API response unchanged, including fields the tables
+> leave out: `api_key`, `ip_address` and `external_user_id`. Filter it with
+> `jq` before it reaches a CI log or a shared screen.
 
 ---
 
@@ -449,6 +422,28 @@ actually check.
 
 ---
 
+## Using the CLI from an AI agent
+
+`treblle docs` prints everything the CLI can do in one document: every command,
+its flags and defaults, examples, the environment variables and the exit codes.
+An agent can read it once instead of calling `--help` on each command.
+
+```bash
+treblle docs              # Markdown
+treblle docs -o json      # the same content as structured data
+```
+
+The reference is generated from the commands themselves, so it always matches
+the installed version, and it needs no credentials. To make an agent aware of
+it, add a line like this to your `AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+Use the `treblle` CLI for anything to do with Treblle. Run `treblle docs` first
+to see every command and flag.
+```
+
+---
+
 ## Running in CI/CD
 
 The CLI is built for pipelines: a single static binary, environment variables
@@ -598,7 +593,7 @@ export the two variables:
 
 ```bash
 # Pin whichever version you want from the releases page.
-curl -sSL https://github.com/Treblle/cli/releases/download/v0.1.2/treblle_0.1.2_linux_amd64.tar.gz | tar -xz
+curl -sSL https://github.com/Treblle/cli/releases/download/v1.3.0/treblle_1.3.0_linux_amd64.tar.gz | tar -xz
 export TREBLLE_TOKEN="$MY_SECRET_TOKEN"
 export TREBLLE_WORKSPACE=wsp_xxx
 
@@ -672,57 +667,3 @@ These override the files entirely.
 | `TREBLLE_PROFILE` | Profile to use |
 | `TREBLLE_CONFIG_DIR` | Config directory (default `~/.treblle`) |
 
----
-
-## Development
-
-```bash
-make check    # fmt-check, vet, test, verify-spec - what CI runs, minus the two below
-make fmt      # rewrite files with gofmt
-make lint     # staticcheck
-make vuln     # govulncheck
-make test
-make build
-```
-
-Contributions are welcome: open an issue or a pull request. CI runs formatting,
-`go vet`, staticcheck, govulncheck and the spec check on every pull request, and
-the race-enabled test suite on Linux, macOS and Windows.
-
-### Keeping up with the platform API
-
-`api/openapi.json` is a synced copy of the platform repository's spec.
-`make verify-spec` checks that every route the CLI calls still exists in it, so
-an upstream rename fails in CI rather than in someone's terminal. Refresh it with
-`make sync-spec` (set `PLATFORM_REPO` if your checkout is not at `../platform`).
-
-The spec drifts from the live API in a few places, which is why the request and
-endpoint commands are written against the platform's controllers instead:
-
-- Filter names are `filter[http_codes]` and `filter[endpoints]`, not the singular
-  forms the spec documents. The API ignores an unrecognised filter rather than
-  rejecting it, so the documented names would return an unfiltered list that
-  looks filtered.
-- `formatted_load_time` and `formatted_response_size` are typed as strings but
-  arrive as `{value, unit, is_good}` objects.
-- The spec lists no filters on the requests collection; the controller accepts
-  the full set the CLI exposes.
-
-Several filters also fail silently on a value they cannot parse (a malformed
-`--period`, a search below the minimum length, an unrecognised metrics window),
-so the CLI validates those before sending rather than letting the API return
-everything as if it had filtered.
-
-### Releasing
-
-Publishing is driven by the tag. Pushing `v1.2.3` runs the tests, builds the
-binaries with GoReleaser, attaches them to a GitHub Release, and makes
-`go install github.com/Treblle/cli/cmd/treblle@v1.2.3` work. It also updates the
-Homebrew cask in [Treblle/homebrew-tap](https://github.com/Treblle/homebrew-tap),
-which needs the `HOMEBREW_TAP_TOKEN` repository secret.
-
-### Authentication
-
-Login goes through a `LoginStrategy` interface with one implementation today
-(paste). A browser-based loopback flow is the intended second one; the seam
-exists so adding it changes no commands, no config format, and no client code.

@@ -127,6 +127,7 @@ func NewRootCommand(version string) *cobra.Command {
 		newSpecsCommand(app),
 		newScoreCommand(app),
 		newLegacyGovernanceCommand(app),
+		newDocsCommand(app),
 	)
 
 	return root
