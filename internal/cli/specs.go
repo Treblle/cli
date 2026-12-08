@@ -36,9 +36,9 @@ func newSpecsCommand(app *App) *cobra.Command {
 		Short:   "Work with an API's OpenAPI specifications",
 		Aliases: []string{"spec", "specifications"},
 		Long: "Work with the OpenAPI specifications uploaded to an API.\n\n" +
-			"Scoring a specification is a governance report rather than a property of\n" +
-			"the document, so it lives with the other report:\n" +
-			"  treblle governance design-time --api <id>",
+			"Scoring a specification is a report rather than a property of the\n" +
+			"document, so it lives with the other score report:\n" +
+			"  treblle score design-time --api <id>",
 	}
 	cmd.AddCommand(newSpecsListCommand(app))
 	cmd.AddCommand(newSpecsGetCommand(app))
@@ -60,8 +60,8 @@ func newSpecsUploadCommand(app *App) *cobra.Command {
 			"The upload adds a new version rather than replacing anything: the API\n" +
 			"rejects a version it already holds. The version comes from info.version\n" +
 			"in the document, which must read as 1.0.0 or v1.\n\n" +
-			"Uploading queues a governance run, so the new score is not immediately\n" +
-			"available from: treblle governance design-time",
+			"Uploading queues a scoring run, so the new score is not immediately\n" +
+			"available from: treblle score design-time",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireAPI(apiID, "specifications"); err != nil {
@@ -121,7 +121,7 @@ func newSpecsUploadCommand(app *App) *cobra.Command {
 			// The score is computed by a queued job, so reading it back straight
 			// away returns the previous version's report.
 			fmt.Fprintf(cmd.ErrOrStderr(),
-				"\nGovernance is being recalculated. Check it with:\n  treblle governance design-time --api %s\n", apiID)
+				"\nThe score is being recalculated. Check it with:\n  treblle score design-time --api %s\n", apiID)
 			return nil
 		},
 	}

@@ -19,7 +19,7 @@ func TestExitCodeSeparatesAVerdictFromAFault(t *testing.T) {
 		want int
 	}{
 		{"success", nil, exitOK},
-		{"governance verdict", &verdictError{code: exitVerdict, err: errors.New("score too low")}, exitVerdict},
+		{"score verdict", &verdictError{code: exitVerdict, err: errors.New("score too low")}, exitVerdict},
 		{"a verdict wrapped further up", fmt.Errorf("scoring: %w",
 			&verdictError{code: exitVerdict, err: errors.New("score too low")}), exitVerdict},
 		{"an expired token", &client.APIError{StatusCode: http.StatusUnauthorized}, exitFailure},

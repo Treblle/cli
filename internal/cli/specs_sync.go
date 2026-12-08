@@ -429,7 +429,7 @@ func syncVerdict(cmd *cobra.Command, items []*syncItem, o syncOptions) error {
 	if uploaded > 0 {
 		// The score is computed by a queued job, so reading it back straight
 		// away returns the previous version's report.
-		fmt.Fprintln(errOut, "\nGovernance is being recalculated for the uploaded versions. Check it with:\n  treblle governance design-time --api <id>")
+		fmt.Fprintln(errOut, "\nScores are being recalculated for the uploaded versions. Check them with:\n  treblle score design-time --api <id>")
 	}
 
 	// A fault outranks a verdict: with an upload missing, the run did not get
