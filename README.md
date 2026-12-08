@@ -667,3 +667,6 @@ These override the files entirely.
 | `TREBLLE_PROFILE` | Profile to use |
 | `TREBLLE_CONFIG_DIR` | Config directory (default `~/.treblle`) |
 
+## License
+
+Released under the [MIT License](LICENSE).
