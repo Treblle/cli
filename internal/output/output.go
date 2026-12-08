@@ -2,6 +2,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
@@ -41,15 +43,97 @@ func JSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
+// IndentedJSON encodes v the way JSON does, for a caller assembling a larger
+// document piece by piece. prefix is the indentation of the enclosing level;
+// the result has no trailing newline and its first line is not prefixed.
+func IndentedJSON(v any, prefix string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent(prefix, "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
 var (
 	headerStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
 	cellStyle   = lipgloss.NewStyle().PaddingRight(2)
 	borderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 )
 
-// Table writes a bordered table. Colour is dropped automatically when the
+// Sanitize makes a string from the API safe to print on one line of a terminal.
+//
+// Much of what the CLI renders is written by third parties: a logged request's
+// path, URL, device and user id come from whoever called the customer's API.
+// Printed raw, an escape sequence in one of them could retitle or clear the
+// terminal, or rewrite what the reader sees. Control characters are dropped
+// (leaving the rest of a sequence as visible text, which is the honest
+// rendering), line breaks and tabs become spaces so a value cannot forge extra
+// rows, and bidirectional overrides are removed so text cannot be reordered.
+func Sanitize(s string) string {
+	return sanitize(s, false)
+}
+
+// SanitizeMultiline is Sanitize for text that is legitimately several lines,
+// such as an error message: line breaks are kept, everything else is treated
+// the same.
+func SanitizeMultiline(s string) string {
+	return sanitize(s, true)
+}
+
+func sanitize(s string, keepNewlines bool) string {
+	clean := true
+	for _, r := range s {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n' && keepNewlines:
+			b.WriteRune(r)
+		case r == '\n' || r == '\t' || r == '\r':
+			b.WriteRune(' ')
+		case unicode.IsControl(r) || isBidiControl(r):
+			// dropped
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// isBidiControl reports the Unicode embedding, override and isolate characters.
+func isBidiControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
+func sanitizeAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = Sanitize(s)
+	}
+	return out
+}
+
+// Table writes a bordered table. Every cell is passed through Sanitize. Colour is dropped automatically when the
 // destination is not a terminal or NO_COLOR is set, so piped output stays clean.
 func Table(w io.Writer, headers []string, rows [][]string) error {
+	safe := make([][]string, len(rows))
+	for i, row := range rows {
+		safe[i] = sanitizeAll(row)
+	}
+	headers, rows = sanitizeAll(headers), safe
+
 	t := table.New().
 		Border(lipgloss.NormalBorder()).
 		BorderStyle(borderStyle).
@@ -139,9 +223,15 @@ type Field struct {
 // A detail view is a borderless two-column layout rather than a Table: one
 // record in a bordered table reads as a table with a missing body, and values
 // here (a URL, a description) are long enough that a bordered cell would wrap
-// badly.
+// badly. Labels and values are passed through Sanitize.
 func Fields(w io.Writer, fields []Field) error {
 	width := 0
+	safe := make([]Field, len(fields))
+	for i, f := range fields {
+		safe[i] = Field{Label: Sanitize(f.Label), Value: Sanitize(f.Value)}
+	}
+	fields = safe
+
 	for _, f := range fields {
 		if n := lipgloss.Width(f.Label); n > width {
 			width = n

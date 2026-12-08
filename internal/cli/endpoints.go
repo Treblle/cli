@@ -64,14 +64,19 @@ func requireAPI(apiID, noun string) error {
 	return fmt.Errorf("--api is required: %s are scoped per API\nRun: treblle apis list", noun)
 }
 
-// checkPeriod rejects a metrics window the API would silently widen to its
-// ninety-day default.
-func checkPeriod(period string) error {
-	if period == "" || slices.Contains(endpointPeriods, period) {
-		return nil
+// normalisePeriod rejects a metrics window the API would silently widen to its
+// ninety-day default, and returns it in the exact spelling the controller
+// matches: "Day, 7" is accepted and sent as "day,7".
+func normalisePeriod(period string) (string, error) {
+	if period == "" {
+		return "", nil
 	}
-	return fmt.Errorf("unknown period %q\nValid periods: %s",
-		period, strings.Join(endpointPeriods, ", "))
+	p := strings.ToLower(strings.Join(strings.Fields(period), ""))
+	if !slices.Contains(endpointPeriods, p) {
+		return "", fmt.Errorf("unknown period %q\nValid periods: %s",
+			period, strings.Join(endpointPeriods, ", "))
+	}
+	return p, nil
 }
 
 func newEndpointsListCommand(app *App) *cobra.Command {
@@ -103,7 +108,8 @@ func newEndpointsListCommand(app *App) *cobra.Command {
 			if err := requireAPI(apiID, "endpoints"); err != nil {
 				return err
 			}
-			if err := checkPeriod(period); err != nil {
+			period, err := normalisePeriod(period)
+			if err != nil {
 				return err
 			}
 
@@ -161,7 +167,8 @@ func newEndpointsListCommand(app *App) *cobra.Command {
 				all:          all,
 				emptyMessage: fmt.Sprintf("No endpoints found for API %s.", apiID),
 				noun:         "endpoints",
-				render:       renderEndpointTable,
+				headers:      endpointRowHeaders,
+				row:          endpointRow,
 			})
 		},
 	}
@@ -201,7 +208,8 @@ func newEndpointsGetCommand(app *App) *cobra.Command {
 			if err := requireAPI(apiID, "endpoints"); err != nil {
 				return err
 			}
-			if err := checkPeriod(period); err != nil {
+			period, err := normalisePeriod(period)
+			if err != nil {
 				return err
 			}
 
@@ -228,31 +236,26 @@ func newEndpointsGetCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-// renderEndpointTable prints the summary table.
+// endpointRow is one line of the summary table.
 //
 // As elsewhere the columns are an explicit list: the response also carries
 // graph_data and the request and response schemas, which run to kilobytes each
 // and belong in --output json rather than in a terminal column.
-func renderEndpointTable(cmd *cobra.Command, items []client.Resource[json.RawMessage]) error {
-	headers := []string{"METHOD", "PATH", "REQUESTS", "AVG LOAD TIME", "IN DOCS", "UPDATED"}
-	rows := make([][]string, 0, len(items))
+var endpointRowHeaders = []string{"METHOD", "PATH", "REQUESTS", "AVG LOAD TIME", "IN DOCS", "UPDATED"}
 
-	for _, item := range items {
-		var e client.Endpoint
-		if err := json.Unmarshal(item.Attributes, &e); err != nil {
-			return fmt.Errorf("decoding endpoint %s: %w", item.ID, err)
-		}
-		rows = append(rows, []string{
-			output.Dash(strings.ToUpper(e.Method)),
-			output.Dash(e.Path),
-			output.Number(e.NumberOfRequests),
-			measureText(e.AverageLoadTime),
-			output.Bool(e.IncludeInDocs),
-			output.Since(e.UpdatedAt),
-		})
+func endpointRow(item client.Resource[json.RawMessage]) ([]string, error) {
+	var e client.Endpoint
+	if err := json.Unmarshal(item.Attributes, &e); err != nil {
+		return nil, fmt.Errorf("decoding endpoint %s: %w", item.ID, err)
 	}
-
-	return output.Table(cmd.OutOrStdout(), headers, rows)
+	return []string{
+		output.Dash(strings.ToUpper(e.Method)),
+		output.Dash(e.Path),
+		output.Number(e.NumberOfRequests),
+		measureText(e.AverageLoadTime),
+		output.Bool(e.IncludeInDocs),
+		output.Since(e.UpdatedAt),
+	}, nil
 }
 
 func renderEndpointDetail(res client.Resource[json.RawMessage]) ([]output.Field, error) {

@@ -10,6 +10,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,7 +183,10 @@ func LoadCredentials() (map[string]Credentials, error) {
 
 func checkFileMode(path string) error {
 	if runtime.GOOS == "windows" {
-		return nil // Unix permission bits are not meaningful here.
+		// Unix permission bits are not meaningful here. The file is covered
+		// instead by the ACL it inherits from the user's profile directory,
+		// which by default admits only that user, SYSTEM and administrators.
+		return nil
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -244,7 +249,38 @@ func Load(profileFlag string) (*Resolved, error) {
 		r.Output = DefaultOutput
 	}
 
+	if err := checkBaseURL(r.BaseURL); err != nil {
+		return nil, err
+	}
+
 	return r, nil
+}
+
+// checkBaseURL refuses a base URL the access token cannot safely be sent to.
+//
+// Every request carries the token as a bearer header, so a plain http:// base
+// - a typo, or a value copied from an internal note - would put it on the
+// network unencrypted on the first command. Loopback addresses are exempt:
+// nothing leaves the machine, and local development and the tests depend on it.
+func checkBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid API base URL %q: expected an address such as %s", raw, DefaultBaseURL)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+			return nil
+		}
+		return fmt.Errorf(
+			"refusing to use API base URL %q: it is not https, so your access token would be sent unencrypted\n"+
+				"Use an https:// address in base_url or TREBLLE_BASE_URL", raw)
+	default:
+		return fmt.Errorf("invalid API base URL %q: expected an https:// address", raw)
+	}
 }
 
 func writeYAML(path string, v any, perm os.FileMode) error {

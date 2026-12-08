@@ -1,5 +1,7 @@
 package client
 
+import "net/url"
+
 // Route templates for every endpoint the CLI calls.
 //
 // They are declared in one place so `make verify-spec` can check them against
@@ -18,6 +20,8 @@ const (
 	RouteAPISpecs      = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications"
 	RouteAPISpec       = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/{specificationId}"
 	RouteAPISpecUpload = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/upload/user"
+	// The stored document itself, as opposed to RouteAPISpec's record of it.
+	RouteAPISpecDownload = "workspaces/{workspaceId}/apis/{apiId}/documentation/specifications/{specificationId}/download"
 
 	// Governance comes in two reports: design-time scores the uploaded
 	// specification, run-time scores observed traffic. They are separate
@@ -39,38 +43,50 @@ var Routes = []string{
 	RouteAPISpecs,
 	RouteAPISpec,
 	RouteAPISpecUpload,
+	RouteAPISpecDownload,
 	RouteAPIDesignTimeGovernance,
 	RouteAPIRunTimeGovernance,
 }
 
+// seg escapes one caller-supplied id for use as a single path segment.
+//
+// Ids arrive from flags, arguments and the environment, so they are escaped
+// rather than trusted: an unescaped "/", "?" or "#" would let a value address
+// a different route or smuggle in a query. A segment that would be empty or a
+// "." / ".." reference is rejected separately by newRequest, since escaping
+// cannot neutralise those.
+func seg(id string) string {
+	return url.PathEscape(id)
+}
+
 // PathWorkspaceAPIs builds the APIs path for a workspace.
 func PathWorkspaceAPIs(workspaceID string) string {
-	return "workspaces/" + workspaceID + "/apis"
+	return "workspaces/" + seg(workspaceID) + "/apis"
 }
 
 // PathAPIRequests builds the requests path for a single API.
 func PathAPIRequests(workspaceID, apiID string) string {
-	return "workspaces/" + workspaceID + "/apis/" + apiID + "/requests"
+	return PathAPI(workspaceID, apiID) + "/requests"
 }
 
 // PathAPIRequest builds the path for a single logged request.
 func PathAPIRequest(workspaceID, apiID, requestID string) string {
-	return PathAPIRequests(workspaceID, apiID) + "/" + requestID
+	return PathAPIRequests(workspaceID, apiID) + "/" + seg(requestID)
 }
 
 // PathAPIEndpoints builds the endpoints path for a single API.
 func PathAPIEndpoints(workspaceID, apiID string) string {
-	return "workspaces/" + workspaceID + "/apis/" + apiID + "/endpoints"
+	return PathAPI(workspaceID, apiID) + "/endpoints"
 }
 
 // PathAPIEndpoint builds the path for a single endpoint.
 func PathAPIEndpoint(workspaceID, apiID, endpointID string) string {
-	return PathAPIEndpoints(workspaceID, apiID) + "/" + endpointID
+	return PathAPIEndpoints(workspaceID, apiID) + "/" + seg(endpointID)
 }
 
 // PathAPI builds the path for a single API.
 func PathAPI(workspaceID, apiID string) string {
-	return "workspaces/" + workspaceID + "/apis/" + apiID
+	return PathWorkspaceAPIs(workspaceID) + "/" + seg(apiID)
 }
 
 // PathAPISpecs builds the specifications path for an API.
@@ -80,7 +96,12 @@ func PathAPISpecs(workspaceID, apiID string) string {
 
 // PathAPISpec builds the path for a single specification.
 func PathAPISpec(workspaceID, apiID, specID string) string {
-	return PathAPISpecs(workspaceID, apiID) + "/" + specID
+	return PathAPISpecs(workspaceID, apiID) + "/" + seg(specID)
+}
+
+// PathAPISpecDownload builds the path that serves a stored specification file.
+func PathAPISpecDownload(workspaceID, apiID, specID string) string {
+	return PathAPISpec(workspaceID, apiID, specID) + "/download"
 }
 
 // PathAPIRunTimeGovernance builds the run-time governance path for an API.

@@ -137,7 +137,9 @@ func Execute(version string) int {
 
 	err := NewRootCommand(version).Execute()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		// An API error quotes the server's message, which can in turn quote
+		// request data, so it gets the same treatment as a table cell.
+		fmt.Fprintf(os.Stderr, "Error: %s\n", output.SanitizeMultiline(err.Error()))
 	}
 	return exitCode(err)
 }

@@ -1,8 +1,10 @@
 package client
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -15,6 +17,9 @@ type APIError struct {
 	Message string
 	Detail  string
 	Title   string
+	// Fields holds per-field validation messages, when the response carried
+	// an "errors" object: {"errors": {"openapi_spec": ["..."]}}.
+	Fields map[string][]string
 	// URL is the request URL, used to suggest a base-path fix on a 404.
 	URL string
 	// BaseURL is the configured API base, quoted in the 404 hint.
@@ -28,6 +33,22 @@ type problemBody struct {
 		Detail string `json:"detail"`
 		Link   string `json:"link"`
 	} `json:"error"`
+	// Errors is decoded separately and leniently: if it is not the field map
+	// expected, the rest of the body must still be read.
+	Errors json.RawMessage `json:"errors"`
+}
+
+// fieldErrors returns the per-field validation messages, or nil when the body
+// has none in the expected shape.
+func (p problemBody) fieldErrors() map[string][]string {
+	if len(p.Errors) == 0 {
+		return nil
+	}
+	var fields map[string][]string
+	if json.Unmarshal(p.Errors, &fields) != nil || len(fields) == 0 {
+		return nil
+	}
+	return fields
 }
 
 func (e *APIError) Error() string {
@@ -41,6 +62,16 @@ func (e *APIError) Error() string {
 
 	if e.Detail != "" && e.Detail != e.Message {
 		fmt.Fprintf(&b, "\n%s", e.Detail)
+	}
+
+	// Which field failed, and why, is the whole answer to a validation error.
+	names := make([]string, 0, len(e.Fields))
+	for name := range e.Fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(&b, "\n  %s: %s", name, strings.Join(e.Fields[name], "; "))
 	}
 
 	if hint := e.hint(); hint != "" {

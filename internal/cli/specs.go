@@ -43,6 +43,7 @@ func newSpecsCommand(app *App) *cobra.Command {
 	cmd.AddCommand(newSpecsListCommand(app))
 	cmd.AddCommand(newSpecsGetCommand(app))
 	cmd.AddCommand(newSpecsUploadCommand(app))
+	cmd.AddCommand(newSpecsSyncCommand(app))
 	return cmd
 }
 
@@ -112,7 +113,8 @@ func newSpecsUploadCommand(app *App) *cobra.Command {
 				fields = append(fields, output.Field{Label: "Uploaded by", Value: output.Dash(s.UploadedBy.Name)})
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %s as version %s.\n\n", s.FileName, s.Version)
+			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %s as version %s.\n\n",
+				output.Sanitize(s.FileName), output.Sanitize(s.Version))
 			if err := output.Fields(cmd.OutOrStdout(), fields); err != nil {
 				return err
 			}
@@ -159,27 +161,34 @@ func readSpecFile(path string) (content []byte, name string, err error) {
 	return content, name, nil
 }
 
-// confirmUpload asks before the first command in this CLI that writes.
+// confirmUpload asks before a single-file upload.
+func confirmUpload(cmd *cobra.Command, name, apiID, workspace string, size int, yes bool) (bool, error) {
+	return confirmWrite(cmd, yes,
+		fmt.Sprintf("Re-run with --yes to upload %s to API %s", name, apiID),
+		fmt.Sprintf("Uploading %s (%s) to API %s in workspace %s.", name, byteSize(int64(size)), apiID, workspace),
+		"Upload this specification?")
+}
+
+// confirmWrite asks before a command writes to the API.
 //
 // Without a terminal it refuses rather than proceeding, matching how configure
 // handles a missing workspace: a pipeline passes --yes once and is explicit
-// about it, instead of a write happening silently in CI.
-func confirmUpload(cmd *cobra.Command, name, apiID, workspace string, size int, yes bool) (bool, error) {
+// about it, instead of a write happening silently in CI. remedy is the line
+// that tells such a caller what to run instead.
+func confirmWrite(cmd *cobra.Command, yes bool, remedy, summary, question string) (bool, error) {
 	if yes {
 		return true, nil
 	}
 
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return false, fmt.Errorf(
-			"cannot confirm the upload without a terminal\nRe-run with --yes to upload %s to API %s", name, apiID)
+		return false, fmt.Errorf("cannot confirm the upload without a terminal\n%s", remedy)
 	}
 
-	fmt.Fprintf(cmd.ErrOrStderr(), "Uploading %s (%s) to API %s in workspace %s.\n",
-		name, byteSize(int64(size)), apiID, workspace)
+	fmt.Fprintln(cmd.ErrOrStderr(), summary)
 
 	var ok bool
 	form := huh.NewForm(huh.NewGroup(
-		huh.NewConfirm().Title("Upload this specification?").Value(&ok),
+		huh.NewConfirm().Title(question).Value(&ok),
 	))
 	if err := form.Run(); err != nil {
 		return false, err
@@ -251,7 +260,8 @@ func newSpecsListCommand(app *App) *cobra.Command {
 				all:          all,
 				emptyMessage: fmt.Sprintf("No specifications have been uploaded to API %s.", apiID),
 				noun:         "specifications",
-				render:       renderSpecTable,
+				headers:      specRowHeaders,
+				row:          specRow,
 			})
 		},
 	}
@@ -297,26 +307,21 @@ func newSpecsGetCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-func renderSpecTable(cmd *cobra.Command, items []client.Resource[json.RawMessage]) error {
-	headers := []string{"ID", "VERSION", "FILE", "SOURCE", "GRADE", "UPLOADED"}
-	rows := make([][]string, 0, len(items))
+var specRowHeaders = []string{"ID", "VERSION", "FILE", "SOURCE", "GRADE", "UPLOADED"}
 
-	for _, item := range items {
-		var s client.Specification
-		if err := json.Unmarshal(item.Attributes, &s); err != nil {
-			return fmt.Errorf("decoding specification %s: %w", item.ID, err)
-		}
-		rows = append(rows, []string{
-			output.Dash(item.ID),
-			output.Dash(s.Version),
-			output.Dash(s.FileName),
-			output.Dash(s.Source),
-			output.Dash(s.GovernanceScore.Grade),
-			output.Since(s.CreatedAt),
-		})
+func specRow(item client.Resource[json.RawMessage]) ([]string, error) {
+	var s client.Specification
+	if err := json.Unmarshal(item.Attributes, &s); err != nil {
+		return nil, fmt.Errorf("decoding specification %s: %w", item.ID, err)
 	}
-
-	return output.Table(cmd.OutOrStdout(), headers, rows)
+	return []string{
+		output.Dash(item.ID),
+		output.Dash(s.Version),
+		output.Dash(s.FileName),
+		output.Dash(s.Source),
+		output.Dash(s.GovernanceScore.Grade),
+		output.Since(s.CreatedAt),
+	}, nil
 }
 
 func renderSpecDetail(res client.Resource[json.RawMessage]) ([]output.Field, error) {

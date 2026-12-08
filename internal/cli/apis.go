@@ -87,7 +87,8 @@ func newAPIsListCommand(app *App) *cobra.Command {
 				all:          all,
 				emptyMessage: fmt.Sprintf("No APIs found in workspace %s.", workspace),
 				noun:         "APIs",
-				render:       renderAPITable,
+				headers:      apiRowHeaders,
+				row:          apiRow,
 			})
 		},
 	}
@@ -105,33 +106,28 @@ func newAPIsListCommand(app *App) *cobra.Command {
 	return cmd
 }
 
-// renderAPITable prints the summary table.
+// apiRow is one line of the summary table.
 //
 // The columns are chosen deliberately. The list response carries roughly fifty
 // attributes per API including api_key, one live credential per row; rendering
 // the response generically would put every key in the workspace on screen. The
 // full body remains available through --output json.
-func renderAPITable(cmd *cobra.Command, items []client.Resource[json.RawMessage]) error {
-	headers := []string{"ID", "NAME", "SDK", "REQUESTS", "SCORE", "ISSUES", "LAST REQUEST"}
-	rows := make([][]string, 0, len(items))
+var apiRowHeaders = []string{"ID", "NAME", "SDK", "REQUESTS", "SCORE", "ISSUES", "LAST REQUEST"}
 
-	for _, item := range items {
-		var a client.API
-		if err := json.Unmarshal(item.Attributes, &a); err != nil {
-			return fmt.Errorf("decoding API %s: %w", item.ID, err)
-		}
-		rows = append(rows, []string{
-			output.Dash(item.ID),
-			output.Dash(a.Name),
-			output.Dash(a.SDK),
-			output.Count(a.TotalRequests),
-			output.Dash(a.Governance.Grade),
-			strconv.Itoa(a.Issues),
-			output.Since(a.LatestRequestAt),
-		})
+func apiRow(item client.Resource[json.RawMessage]) ([]string, error) {
+	var a client.API
+	if err := json.Unmarshal(item.Attributes, &a); err != nil {
+		return nil, fmt.Errorf("decoding API %s: %w", item.ID, err)
 	}
-
-	return output.Table(cmd.OutOrStdout(), headers, rows)
+	return []string{
+		output.Dash(item.ID),
+		output.Dash(a.Name),
+		output.Dash(a.SDK),
+		output.Count(a.TotalRequests),
+		output.Dash(a.Governance.Grade),
+		strconv.Itoa(a.Issues),
+		output.Since(a.LatestRequestAt),
+	}, nil
 }
 
 func newAPIsGetCommand(app *App) *cobra.Command {
