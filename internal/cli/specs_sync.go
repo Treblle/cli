@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -289,7 +290,7 @@ func planSync(ctx context.Context, c *client.Client, workspace string, items []*
 			if err != nil {
 				return fmt.Errorf("downloading version %s of API %s: %w", version, item.api, err)
 			}
-			existing.content, existing.loaded = content, true
+			existing.content, existing.loaded = storedDocument(content), true
 		}
 
 		same, err := specsync.Equal(item.doc.Content, existing.content)
@@ -303,6 +304,29 @@ func planSync(ctx context.Context, c *client.Client, workspace string, items []*
 		}
 	}
 	return nil
+}
+
+// storedDocument returns the specification inside a download response.
+//
+// The route answers with the file wrapped in JSON, its bytes base64-encoded
+// under "content", though it is documented as serving the file itself. Both
+// are taken, since comparing a local file with the wrapper would report every
+// version already on Treblle as a conflict.
+func storedDocument(body []byte) []byte {
+	var envelope struct {
+		Content *string         `json:"content"`
+		OpenAPI json.RawMessage `json:"openapi"`
+	}
+	// A specification has a top-level "openapi" field and the wrapper does
+	// not, which tells the two apart even if a document grew a "content" key.
+	if json.Unmarshal(body, &envelope) != nil || envelope.Content == nil || envelope.OpenAPI != nil {
+		return body
+	}
+	doc, err := base64.StdEncoding.DecodeString(*envelope.Content)
+	if err != nil {
+		return body
+	}
+	return doc
 }
 
 // storedVersions indexes an API's specifications by version.

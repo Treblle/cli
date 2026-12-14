@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,9 @@ type fakeSpecStore struct {
 	downloads int
 	// rejectUploads makes every upload answer 422.
 	rejectUploads bool
+	// wrapDownloads serves a download the way the live API does: as JSON
+	// carrying the file base64-encoded, rather than the file itself.
+	wrapDownloads bool
 }
 
 func (f *fakeSpecStore) server() *httptest.Server {
@@ -61,7 +65,17 @@ func (f *fakeSpecStore) server() *httptest.Server {
 
 		case r.Method == http.MethodGet && len(rest) == 2 && rest[1] == "download":
 			f.downloads++
-			fmt.Fprint(w, versions[strings.TrimPrefix(rest[0], "spec-")])
+			doc := versions[strings.TrimPrefix(rest[0], "spec-")]
+			if f.wrapDownloads {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{
+					"content":   base64.StdEncoding.EncodeToString([]byte(doc)),
+					"filename":  "openapi.yaml",
+					"mime_type": "application/yaml",
+				})
+				return
+			}
+			fmt.Fprint(w, doc)
 
 		case r.Method == http.MethodPost && len(rest) == 2 && rest[0] == "upload":
 			if f.rejectUploads {
@@ -164,6 +178,34 @@ func TestSpecsSyncLeavesAnUnchangedVersionAlone(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "unchanged") {
 		t.Errorf("output should report the file unchanged:\n%s", stdout)
+	}
+}
+
+// The live API serves a download as JSON with the file base64-encoded inside.
+// Compared as it arrives, every version already uploaded would be a conflict.
+func TestSpecsSyncReadsADownloadWrappedInJSON(t *testing.T) {
+	store := &fakeSpecStore{t: t, wrapDownloads: true,
+		stored: map[string]map[string]string{"api-1": {"1.0.0": specDoc("1.0.0", "first")}}}
+	srv := store.server()
+	defer srv.Close()
+
+	root := writeRepo(t, map[string]string{"openapi.yaml": specDoc("1.0.0", "first")})
+	stdout, stderr, err := runCLI(t, srv.URL, "specs", "sync", root, "--api", "api-1", "--dry-run")
+	if err != nil {
+		t.Fatalf("sync: %v (stderr: %s)", err, stderr)
+	}
+	if !strings.Contains(stdout, "unchanged") {
+		t.Errorf("output should report the file unchanged:\n%s", stdout)
+	}
+
+	// A real edit is still caught through the wrapper.
+	root = writeRepo(t, map[string]string{"openapi.yaml": specDoc("1.0.0", "edited")})
+	stdout, _, err = runCLI(t, srv.URL, "specs", "sync", root, "--api", "api-1", "--dry-run")
+	if code := verdictCode(err); code != exitVerdict {
+		t.Fatalf("err = %v, want exit code %d", err, exitVerdict)
+	}
+	if !strings.Contains(stdout, "version-conflict") {
+		t.Errorf("output should report the conflict:\n%s", stdout)
 	}
 }
 
