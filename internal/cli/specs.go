@@ -44,6 +44,7 @@ func newSpecsCommand(app *App) *cobra.Command {
 	cmd.AddCommand(newSpecsGetCommand(app))
 	cmd.AddCommand(newSpecsUploadCommand(app))
 	cmd.AddCommand(newSpecsSyncCommand(app))
+	cmd.AddCommand(newSpecsPullCommand(app))
 	return cmd
 }
 
