@@ -24,6 +24,10 @@ type Mapping struct {
 	// file works on every platform.
 	Path string `yaml:"path"`
 	API  string `yaml:"api"`
+	// Version pins the file to one stored version for `specs pull`, which
+	// otherwise takes the newest. `specs sync` uploads whatever version the
+	// file itself carries and does not read it.
+	Version string `yaml:"version,omitempty"`
 }
 
 // Config is the contents of a .treblle.yml.
@@ -67,7 +71,7 @@ func LoadConfig(file string) (*Config, error) {
 	seen := map[string]bool{}
 	for i := range cfg.Specs {
 		m := &cfg.Specs[i]
-		m.Path, m.API = strings.TrimSpace(m.Path), strings.TrimSpace(m.API)
+		m.Path, m.API, m.Version = strings.TrimSpace(m.Path), strings.TrimSpace(m.API), strings.TrimSpace(m.Version)
 
 		if m.Path == "" {
 			return nil, fmt.Errorf("%s: specs[%d] has no path", file, i)

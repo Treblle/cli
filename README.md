@@ -138,6 +138,7 @@ pre-flight check in a script: `treblle auth status || exit 1`.
 | `treblle specs get <id> --api <id>` | Show one specification |
 | `treblle specs upload <file> --api <id>` | Upload an OpenAPI specification |
 | `treblle specs sync [path]` | Find every OpenAPI 3.x specification in a directory and upload the new versions |
+| `treblle specs pull [path]` | Write the current version of an API's specification into a repository that consumes it |
 | `treblle score design-time --api <id>` | Score the uploaded specification |
 | `treblle score run-time --api <id>` | Score the observed traffic |
 | `treblle docs` | Print a reference of every command and flag, as Markdown or JSON |
@@ -355,6 +356,104 @@ Two limits to know about: a specification split across files with `$ref` is
 uploaded as it is, not bundled into one document; and uploads are attributed to
 the owner of the token.
 
+### Pulling a specification into another repository
+
+`specs sync` publishes a specification from the repository that owns it.
+`specs pull` is the other direction, for the repositories that build against
+the API - a front end, a mobile app - and need the same file without anyone
+passing it around.
+
+In the consuming repository, commit a `.treblle.yml` naming where the file
+should live and which API it comes from:
+
+```yaml
+# .treblle.yml
+specs:
+  - path: src/api/openapi.json
+    api: api_xxx
+```
+
+```bash
+treblle specs pull            # write the current version, if the file is behind
+treblle specs pull --watch    # keep running and follow new versions as they land
+treblle specs pull --check    # write nothing; exit code 2 if a file is behind
+```
+
+For a single file with no config: `treblle specs pull openapi.json --api api_xxx`.
+
+**The current version** is the specification most recently uploaded to the API.
+Specifications Treblle generated from traffic are never pulled. To hold a file
+at one version - a release branch, say - add `version: 1.4.0` beside `api:`, or
+pass `--spec-version` with `--api`.
+
+**The format follows the file name.** A path ending in `.json` is written as
+JSON and one ending in `.yaml` or `.yml` as YAML, whichever was uploaded. A
+document already in the right format is saved byte for byte; a converted one
+has its keys in alphabetical order.
+
+| Result | Meaning |
+|---|---|
+| `created` | The file did not exist and was written |
+| `updated` | The file was replaced with a different version |
+| `unchanged` | The file already says what Treblle holds, and was not touched |
+| `stale` | `--check` found the file missing or behind |
+| `local-changes` | The file holds something Treblle does not, so it was left alone |
+| `failed` | The API could not be reached, or holds nothing to pull |
+
+> [!NOTE]
+> A file is only replaced when its content is already on Treblle as some
+> version, which is true of every copy `specs pull` wrote earlier and never
+> true of a specification edited locally and not yet uploaded. Running `pull`
+> in the wrong repository therefore reports `local-changes` and exits with
+> code `2` instead of discarding the edit. `--force` replaces the file
+> regardless.
+
+#### Keeping a local checkout up to date
+
+`--watch` pulls once, then checks again every minute (`--interval 30s`, `5m`;
+the minimum is `10s`). It prints a line when it writes a file or when
+something needs attention, and otherwise stays quiet. A check that finds
+nothing new is a single request, and a dropped connection is reported once and
+retried on the next round rather than ending the watch. Files are replaced in
+one step, so a code generator watching one never reads half a document.
+
+Start it beside the development server, so nobody has to remember to:
+
+```jsonc
+// package.json
+{
+  "scripts": {
+    "dev": "concurrently -k \"treblle specs pull --watch\" \"vite\"",
+    "prebuild": "treblle specs pull"
+  }
+}
+```
+
+In Xcode, add `treblle specs pull` as a Run Script build phase ahead of the
+step that generates code from the specification, so every build starts from
+the current version.
+
+Each developer signs in once with `treblle auth login`; in CI, set
+`TREBLLE_TOKEN` and `TREBLLE_WORKSPACE`. A plain `treblle specs pull` fails
+(exit code `1`) when Treblle cannot be reached, so decide per script whether
+that should stop it: `treblle specs pull || true` carries on with the copy
+already on disk.
+
+Whether to commit the pulled file is the repository's choice. Ignored, it
+behaves like a dependency that is always current. Committed, builds are
+reproducible and `treblle specs pull --check` in CI flags a branch that has
+fallen behind.
+
+| Flag | Effect |
+|---|---|
+| `--api <id>` | Pull from this API into the one file named by the path |
+| `--config <file>` | Use this mapping file instead of `.treblle.yml` in the path |
+| `--spec-version <v>` | With `--api`, pull this version instead of the newest |
+| `--check` | Write nothing; fail if a file is missing or out of date |
+| `--force` | Replace a file even when it holds changes that are not on Treblle |
+| `--watch` | Keep running and pull again whenever a new version appears |
+| `--interval <duration>` | How often `--watch` checks (default `1m`) |
+
 ---
 
 ## Scoring and failing a build
@@ -465,13 +564,14 @@ Environment variables override the config files entirely, so **CI needs no
 |---|---|
 | `0` | Success |
 | `1` | The command failed: no credentials, no workspace, a bad flag, a network or API error |
-| `2` | A score threshold was not met, or `specs sync` found a specification that changed without a new `info.version` |
+| `2` | A score threshold was not met, `specs sync` found a specification that changed without a new `info.version`, or `specs pull` found a file that is stale (`--check`) or has local changes |
 
 `2` exists so a pipeline can tell a verdict about the API from a fault in the
 run: a `--fail-under` breach is a real result and should fail the build, while an
 expired token failing the same step means the build never got an answer at all.
-Only `--fail-under` and `specs sync` (a `version-conflict`, or an unmapped
-specification under `--strict`) return `2`.
+Only `--fail-under`, `specs sync` (a `version-conflict`, or an unmapped
+specification under `--strict`) and `specs pull` (`stale` under `--check`, or
+`local-changes`) return `2`.
 
 ### GitHub Actions
 

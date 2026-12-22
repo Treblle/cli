@@ -271,3 +271,57 @@ func TestNormalizeVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigReadsAPinnedVersion(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		".treblle.yml": "specs:\n  - path: openapi.yaml\n    api: api-1\n    version: \" 1.2.0 \"\n  - path: other.yaml\n    api: api-2\n",
+	})
+	cfg, err := LoadConfig(filepath.Join(root, ".treblle.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Specs[0].Version != "1.2.0" || cfg.Specs[1].Version != "" {
+		t.Errorf("versions = %q, %q; want 1.2.0 and none", cfg.Specs[0].Version, cfg.Specs[1].Version)
+	}
+}
+
+func TestReformatKeepsMeaningAndLeavesTheRightFormatAlone(t *testing.T) {
+	yamlDoc := []byte("# kept\nopenapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /a:\n    get:\n      responses:\n        200: {description: \"no\"}\nx-big: 9007199254740993\nx-date: 2024-01-02\n")
+
+	same, err := Reformat(yamlDoc, false)
+	if err != nil || string(same) != string(yamlDoc) {
+		t.Errorf("YAML asked for as YAML was rewritten (err %v):\n%s", err, same)
+	}
+
+	asJSON, err := Reformat(yamlDoc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsJSON(asJSON) {
+		t.Fatalf("not JSON:\n%s", asJSON)
+	}
+	for _, want := range []string{`"version": "1.0"`, `"description": "no"`, `"x-big": 9007199254740993`, `"x-date": "2024-01-02"`, `"200"`} {
+		if !strings.Contains(string(asJSON), want) {
+			t.Errorf("JSON is missing %s:\n%s", want, asJSON)
+		}
+	}
+
+	back, err := Reformat(asJSON, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if equal, err := Equal(back, yamlDoc); err != nil || !equal {
+		t.Errorf("YAML -> JSON -> YAML changed the document (err %v):\n%s", err, back)
+	}
+	if _, version, err := Inspect(back); err != nil || version != "1.0" {
+		t.Errorf("Inspect after the round trip: version %q, err %v", version, err)
+	}
+}
+
+func TestInspectRejectsWhatIsNotOpenAPI3(t *testing.T) {
+	for _, content := range []string{"<html>Bad Gateway</html>", "swagger: \"2.0\"\n", `{"message": "Unauthenticated."}`, ""} {
+		if _, _, err := Inspect([]byte(content)); !errors.Is(err, ErrNotOpenAPI3) {
+			t.Errorf("Inspect(%q) = %v, want ErrNotOpenAPI3", content, err)
+		}
+	}
+}
